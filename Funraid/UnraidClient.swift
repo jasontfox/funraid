@@ -39,8 +39,7 @@ enum UnraidError: LocalizedError, Equatable {
 struct UnraidClient: Sendable {
     private let session: URLSession
 
-    init() {
-        let configuration = URLSessionConfiguration.ephemeral
+    init(configuration: URLSessionConfiguration = .ephemeral) {
         configuration.timeoutIntervalForRequest = 15
         configuration.timeoutIntervalForResource = 15
         configuration.httpShouldSetCookies = false
@@ -49,9 +48,50 @@ struct UnraidClient: Sendable {
     }
 
     func dashboard(for profile: ServerProfile) async throws -> DashboardReading {
+        let (data, status) = try await execute(Self.request(for: profile))
+        return try Self.reading(from: data, statusCode: status)
+    }
+
+    func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
+        var result = try await dockerResponse(for: profile, omitting: [])
+        if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
+            try Task.checkCancellation()
+            result = try await dockerResponse(for: profile, omitting: rejectedFields)
+        }
+        guard result.status == 200 else { throw DockerReadError.unavailable }
+        return try result.response.dockerReading(for: profile.origin)
+    }
+
+    private func dockerResponse(
+        for profile: ServerProfile, omitting fields: Set<DockerOptionalField>
+    ) async throws -> (response: Response, status: Int) {
+        let selection = DockerOptionalField.allCases.filter { !fields.contains($0) }.map(\.rawValue)
+        let query = "query FunraidDockerContainers { docker { containers { id names state autoStart \(selection.joined(separator: " ")) } } }"
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw DockerReadError.permissionRequired
+        default: throw DockerReadError.unavailable
+        }
+
+        guard let response = try? JSONDecoder().decode(Response.self, from: data) else {
+            throw DockerReadError.unavailable
+        }
+        if response.errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+            throw UnraidError.rejectedKey
+        }
+        if response.errors?.contains(where: \.deniesDockerList) == true {
+            throw DockerReadError.permissionRequired
+        }
+        return (response, status)
+    }
+
+    private func execute(_ request: URLRequest) async throws -> (Data, Int) {
         let (data, response): (Data, URLResponse)
         do {
-            (data, response) = try await session.data(for: Self.request(for: profile))
+            (data, response) = try await session.data(for: request)
         } catch let error as URLError {
             switch error.code {
             case .cancelled: throw CancellationError()
@@ -63,16 +103,20 @@ struct UnraidClient: Sendable {
             }
         }
         guard let response = response as? HTTPURLResponse else { throw UnraidError.unexpectedResponse }
-        return try Self.reading(from: data, statusCode: response.statusCode)
+        return (data, response.statusCode)
     }
 
     static func request(for profile: ServerProfile) throws -> URLRequest {
+        try request(for: profile, query: dashboardQuery)
+    }
+
+    private static func request(for profile: ServerProfile, query: String) throws -> URLRequest {
         var request = URLRequest(url: profile.graphQLEndpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(profile.apiKey, forHTTPHeaderField: "x-api-key")
-        request.httpBody = try JSONEncoder().encode(Operation(query: dashboardQuery))
+        request.httpBody = try JSONEncoder().encode(Operation(query: query))
         return request
     }
 
@@ -99,6 +143,7 @@ struct UnraidClient: Sendable {
         let version = nonEmpty(result.available(variables?.version, at: ["vars", "version"]))
         let array = ArrayReading(
             state: result.available(storage?.state, at: ["array", "state"]),
+            arrayColor: result.available(variables?.mdColor, at: ["vars", "mdColor"]),
             missingCount: result.available(variables?.mdNumMissing, at: ["vars", "mdNumMissing"]),
             disabledCount: result.available(variables?.mdNumDisabled, at: ["vars", "mdNumDisabled"]),
             dataDrives: result.drives(storage?.disks, field: "disks", slot: DiskSlot.data),
@@ -128,6 +173,24 @@ struct UnraidClient: Sendable {
         return value
     }
 
+    private enum DockerOptionalField: String, CaseIterable {
+        case iconUrl
+        case isUpdateAvailable
+    }
+
+    private static func rejectedDockerFields(in errors: [Response.Failure]?) -> Set<DockerOptionalField>? {
+        guard let errors, !errors.isEmpty else { return nil }
+        var rejected: Set<DockerOptionalField> = []
+        for error in errors {
+            guard error.code == "GRAPHQL_VALIDATION_FAILED",
+                  let field = DockerOptionalField.allCases.first(where: {
+                      error.message?.hasPrefix("Cannot query field \"\($0.rawValue)\" on type \"DockerContainer\".") == true
+                  }) else { return nil }
+            rejected.insert(field)
+        }
+        return rejected
+    }
+
     private static func checkVersion(_ version: String) throws {
         let release = version.split(separator: "-", maxSplits: 1, omittingEmptySubsequences: false)
         let components = release[0].split(separator: ".", omittingEmptySubsequences: false)
@@ -143,7 +206,7 @@ struct UnraidClient: Sendable {
 
     private static let dashboardQuery = """
         query FunraidDashboard {
-          vars { name version mdNumMissing mdNumDisabled mdResyncAction mdResyncPos mdResyncDt }
+          vars { name version mdColor mdNumMissing mdNumDisabled mdResyncAction mdResyncPos mdResyncDt }
           array {
             state
             disks { idx status }
@@ -175,14 +238,70 @@ struct UnraidClient: Sendable {
             }
         }
 
+        func dockerReading(for serverOrigin: URL) throws -> DockerReading {
+            let listPath: [PathComponent] = ["docker", "containers"]
+            guard let rows = available(data?.docker?.containers, at: listPath) else {
+                throw DockerReadError.unavailable
+            }
+            if rows.isEmpty {
+                return DockerReading(containers: [], isPartial: false, fetchedAt: .now)
+            }
+            var ids: Set<String> = []
+            var isPartial = errors?.contains(where: { $0.path?.starts(with: listPath) == true }) == true
+            let containers = rows.enumerated().compactMap { offset, row -> DockerContainer? in
+                let path = listPath + [.index(offset)]
+                guard let row, let id = UnraidClient.nonEmpty(available(row.id, at: path + ["id"])),
+                      ids.insert(id).inserted else {
+                    isPartial = true
+                    return nil
+                }
+                let names = available(row.names, at: path + ["names"]) ?? []
+                let name = names.lazy.compactMap { candidate -> String? in
+                    guard let candidate = UnraidClient.nonEmpty(candidate) else { return nil }
+                    return UnraidClient.nonEmpty(candidate.hasPrefix("/") ? String(candidate.dropFirst()) : candidate)
+                }.first ?? "Unnamed container"
+                let iconURL = available(row.iconUrl, at: path + ["iconUrl"]).flatMap {
+                    URL(string: $0, encodingInvalidCharacters: false)
+                }
+                return DockerContainer(
+                    id: id,
+                    name: name,
+                    state: .init(apiValue: available(row.state, at: path + ["state"])),
+                    update: .init(available: available(row.isUpdateAvailable, at: path + ["isUpdateAvailable"])),
+                    autostart: .init(enabled: available(row.autoStart, at: path + ["autoStart"])),
+                    iconURL: iconURL.flatMap { DockerContainer.permitsIconURL($0, serverOrigin: serverOrigin) ? $0 : nil }
+                )
+            }.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
+            guard !containers.isEmpty else { throw DockerReadError.unavailable }
+            return DockerReading(containers: containers, isPartial: isPartial, fetchedAt: .now)
+        }
+
         struct Values: Decodable {
             let vars: Variables?
             let array: Storage?
+            let docker: Docker?
+        }
+
+        struct Docker: Decodable {
+            let containers: [Container?]?
+
+            struct Container: Decodable {
+                let id: String?
+                let names: [String?]?
+                let state: String?
+                let autoStart: Bool?
+                let iconUrl: String?
+                let isUpdateAvailable: Bool?
+            }
         }
 
         struct Variables: Decodable {
             let name: String?
             let version: String?
+            let mdColor: String?
             let mdNumMissing: Int?
             let mdNumDisabled: Int?
             let mdResyncAction: String?
@@ -209,8 +328,14 @@ struct UnraidClient: Sendable {
         struct Failure: Decodable {
             let path: [PathComponent]?
             let extensions: Extensions?
+            let message: String?
 
             var code: String? { extensions?.code }
+
+            var deniesDockerList: Bool {
+                (code == "FORBIDDEN" || code == "UNAUTHORIZED")
+                    && (path == ["docker"] || path == ["docker", "containers"])
+            }
 
             func affects(_ location: [PathComponent]) -> Bool {
                 location.starts(with: path ?? [])

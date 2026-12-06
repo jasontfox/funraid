@@ -60,6 +60,16 @@ struct DashboardView: View {
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
+
+            Section {
+                NavigationLink {
+                    DockerView(state: state)
+                } label: {
+                    Label("Docker", systemImage: "shippingbox")
+                }
+            }
+            .foregroundStyle(Color.mochaText)
+            .listRowBackground(Color.mochaSurface)
         }
         .scrollContentBackground(.hidden)
         .background(Color.mochaBase)

@@ -3,10 +3,11 @@ import XCTest
 @testable import Funraid
 
 final class DashboardReadingTests: XCTestCase {
-    func testDisabledCountWithoutAffectedSlotLeavesHealthUnconfirmed() throws {
+    func testHealthySingleParityArrayIgnoresUnassignedSecondParityCount() throws {
         let response = """
             {"data":{
-                "vars":{"name":"Test Tower","version":"7.4.1","mdNumMissing":0,"mdNumDisabled":1,"mdResyncAction":"check P"},
+                "vars":{"name":"Test Tower","version":"7.4.1","mdColor":"green-on","mdNumMissing":0,
+                        "mdNumDisabled":1,"mdResyncAction":"check P"},
                 "array":{"state":"STARTED",
                     "disks":[{"idx":1,"status":"DISK_OK"},{"idx":2,"status":"DISK_OK"},{"idx":3,"status":"DISK_OK"},
                              {"idx":4,"status":"DISK_OK"},{"idx":5,"status":"DISK_OK"}],
@@ -16,16 +17,47 @@ final class DashboardReadingTests: XCTestCase {
             """
         let reading = try read(response)
 
-        XCTAssertEqual(reading.array.status, .startedHealthUnconfirmed)
-        XCTAssertEqual(reading.array.disabledCount, 1)
+        XCTAssertEqual(reading.array.status, .started)
+        XCTAssertEqual(reading.array.disabledCount, 0)
         XCTAssertTrue(reading.array.namedDiskIssues.isEmpty)
-        XCTAssertTrue(reading.array.hasUnavailableSlotDetails)
+        XCTAssertFalse(reading.array.hasUnavailableSlotDetails)
         XCTAssertTrue(reading.array.hasCompleteDriveList)
         XCTAssertEqual(reading.array.attachedDrives.map(\.slot), [
             .data(1), .data(2), .data(3), .data(4), .data(5), .parity(0)
         ])
         XCTAssertEqual(reading.array.attachedDrives.map(\.status), Array(repeating: "DISK_OK", count: 6))
         XCTAssertEqual(reading.parityCheck, .idle)
+    }
+
+    func testDisabledCountRemainsWhenSingleParityHealthIsUnconfirmed() throws {
+        for healthFields in [
+            #""mdNumMissing":0,"mdNumDisabled":1"#,
+            #""mdColor":"yellow-on","mdNumMissing":0,"mdNumDisabled":1"#,
+            #""mdColor":"green-on","mdNumMissing":0,"mdNumDisabled":2"#
+        ] {
+            let response = """
+                {"data":{"vars":{"version":"7.4.1",\(healthFields)},
+                         "array":{"state":"STARTED","disks":[{"idx":1,"status":"DISK_OK"}],
+                                  "parities":[{"idx":0,"status":"DISK_OK"}]}}}
+                """
+            let reading = try read(response)
+
+            XCTAssertEqual(reading.array.status, .startedHealthUnconfirmed, healthFields)
+            XCTAssertTrue(reading.array.hasUnavailableSlotDetails, healthFields)
+        }
+    }
+
+    func testReportsAssignedSecondParityAsDisabled() throws {
+        let response = """
+            {"data":{"vars":{"version":"7.4.1","mdColor":"green-on","mdNumMissing":0,"mdNumDisabled":1},
+                     "array":{"state":"STARTED","disks":[{"idx":1,"status":"DISK_OK"}],
+                              "parities":[{"idx":0,"status":"DISK_OK"},{"idx":29,"status":"DISK_DSBL"}]}}}
+            """
+        let reading = try read(response)
+
+        XCTAssertEqual(reading.array.status, .degraded)
+        XCTAssertEqual(reading.array.disabledCount, 1)
+        XCTAssertEqual(reading.array.namedDiskIssues, [DiskIssue(slot: .parity(29), condition: .disabled)])
     }
 
     func testReportedMissingDiskConfirmsDegradationWithoutSlotDetails() throws {

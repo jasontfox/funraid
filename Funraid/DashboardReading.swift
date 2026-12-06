@@ -26,11 +26,17 @@ struct ArrayReading: Equatable, Sendable {
     let diskIssues: [DiskIssue]
 
     init(
-        state: String?, missingCount: Int?, disabledCount: Int?,
+        state: String?, arrayColor: String?, missingCount: Int?, disabledCount: Int?,
         dataDrives: [AttachedDrive]?, parityDrives: [AttachedDrive]?
     ) {
         self.missingCount = missingCount.flatMap { $0 >= 0 ? $0 : nil }
-        self.disabledCount = disabledCount.flatMap { $0 >= 0 ? $0 : nil }
+        // Unraid can count the unassigned Parity 2 slot as disabled even when the array is healthy.
+        let hasUnassignedParityWarning = state == "STARTED"
+            && arrayColor == "green-on" && missingCount == 0 && disabledCount == 1
+            && parityDrives == [AttachedDrive(slot: .parity(0), status: "DISK_OK")]
+            && dataDrives?.isEmpty == false
+            && dataDrives?.allSatisfy { $0.slot != nil && $0.status == "DISK_OK" } == true
+        self.disabledCount = hasUnassignedParityWarning ? 0 : disabledCount.flatMap { $0 >= 0 ? $0 : nil }
         attachedDrives = (dataDrives ?? []) + (parityDrives ?? [])
         hasCompleteDriveList = dataDrives != nil && parityDrives != nil
         diskIssues = attachedDrives.compactMap { drive in
@@ -43,7 +49,6 @@ struct ArrayReading: Equatable, Sendable {
             if (self.missingCount ?? 0) > 0 || !diskIssues.isEmpty {
                 status = .degraded
             } else if (self.disabledCount ?? 0) > 0 {
-                // The disabled counter can include an unpopulated second parity slot.
                 status = .startedHealthUnconfirmed
             } else {
                 status = .started
