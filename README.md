@@ -2,6 +2,14 @@
 
 Funraid is a native iOS app for managing Unraid. The [concepts brief](concepts_brief.md) describes the first release.
 
+## Run on an iPhone
+
+Open `Funraid.xcodeproj` in Xcode with an iOS 26 SDK. Select your signing team for the Funraid app target, choose an iPhone running iOS 26 or later, and run the shared Funraid scheme.
+
+In Unraid, open **Settings → Management Access** to find the trusted HTTPS URL and create a read-only API key with access to server variables and the array. Use the Tailscale HTTPS URL when your iPhone is connected to the tailnet or a trusted LAN HTTPS URL for direct local access. Enter the server address and key in Funraid. After verifying and saving the connection, Funraid shows the server name, Unraid version, array status, and parity check activity. Expand **Attached drives** under **Storage** to see the data and parity drives returned by Unraid with their status codes.
+
+Run the tests from **Product → Test** in Xcode.
+
 ## Branches
 
 | Branch | Role |
