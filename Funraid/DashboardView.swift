@@ -1,0 +1,135 @@
+import SwiftUI
+
+struct DashboardView: View {
+    let state: FunraidState
+    @State private var editingConnection = false
+
+    var body: some View {
+        List {
+            if let error = state.refreshError {
+                Section {
+                    Label(error, systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.mochaWarning)
+                    if let reading = state.reading {
+                        Text("Stale · Last updated \(reading.fetchedAt.formatted(.dateTime.month().day().hour().minute()))")
+                            .foregroundStyle(Color.mochaWarning)
+                    }
+                    Button("Retry") { Task { await state.refresh() } }
+                        .disabled(state.isRefreshing)
+                }
+                .listRowBackground(Color.mochaSurface)
+            }
+
+            Section("Server") {
+                LabeledContent("Name", value: state.reading?.name ?? "Unavailable")
+                LabeledContent("Unraid version", value: state.reading?.version ?? "Unavailable")
+            }
+            .foregroundStyle(Color.mochaText)
+            .listRowBackground(Color.mochaSurface)
+
+            Section("Storage") {
+                let array = state.reading?.array
+                let status = array?.status ?? .unavailable
+                let showsDiskWarning = status == .degraded || status == .startedHealthUnconfirmed
+                LabeledContent("Array status") {
+                    Text(status.rawValue)
+                        .foregroundStyle(showsDiskWarning ? Color.mochaWarning : Color.mochaText)
+                }
+
+                if let array, showsDiskWarning {
+                    ForEach(array.namedDiskIssues, id: \.self) { issue in
+                        if let slot = issue.slot {
+                            LabeledContent(slot.title, value: issue.condition.rawValue)
+                        }
+                    }
+                    if array.hasUnavailableSlotDetails {
+                        if let missingCount = array.missingCount, missingCount > 0 {
+                            LabeledContent("Missing disks", value: missingCount.formatted())
+                        }
+                        if let disabledCount = array.disabledCount, disabledCount > 0 {
+                            LabeledContent("Reported disabled slots", value: disabledCount.formatted())
+                        }
+                        Text("Affected slot details unavailable")
+                            .font(.footnote)
+                            .foregroundStyle(Color.mochaWarning)
+                    }
+                }
+
+                LabeledContent("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
+                attachedDrives(for: array)
+            }
+            .foregroundStyle(Color.mochaText)
+            .listRowBackground(Color.mochaSurface)
+        }
+        .scrollContentBackground(.hidden)
+        .background(Color.mochaBase)
+        .refreshable { await state.refresh() }
+        .overlay {
+            if state.isRefreshing, state.reading == nil, state.refreshError == nil {
+                ProgressView("Loading server")
+                    .padding()
+                    .background(Color.mochaSurface, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    Task { await state.refresh() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .accessibilityLabel("Refresh")
+                }
+                .disabled(state.isRefreshing)
+                Button {
+                    editingConnection = true
+                } label: {
+                    Image(systemName: "gearshape")
+                        .accessibilityLabel("Connection settings")
+                }
+            }
+        }
+        .sheet(isPresented: $editingConnection) {
+            NavigationStack {
+                ConnectionView(state: state, editing: true) {
+                    editingConnection = false
+                }
+                .navigationTitle("Connection")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+
+    private func attachedDrives(for array: ArrayReading?) -> some View {
+        DisclosureGroup("Attached drives") {
+            if let array, !array.attachedDrives.isEmpty {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+                    GridRow {
+                        Text("Drive")
+                        Text("Status")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(Color.mochaText.opacity(0.8))
+                    .accessibilityHidden(true)
+
+                    ForEach(array.attachedDrives.indices, id: \.self) { index in
+                        let drive = array.attachedDrives[index]
+                        GridRow {
+                            Text(drive.slot?.title ?? "Unknown slot")
+                            Text(drive.status ?? "Unavailable")
+                                .font(.body.monospaced())
+                        }
+                    }
+                }
+                .padding(.vertical, 8)
+
+                if !array.hasCompleteDriveList {
+                    Text("Some drive details are unavailable")
+                        .font(.footnote)
+                }
+            } else {
+                Text(array?.hasCompleteDriveList == true ? "No attached drives reported" : "Attached drives unavailable")
+                    .font(.footnote)
+            }
+        }
+    }
+}
