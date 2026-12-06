@@ -17,7 +17,7 @@ final class UnraidClientTests: XCTestCase {
         let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
         let query = try XCTUnwrap(packet["query"])
         XCTAssertTrue(query.contains("query FunraidDashboard"))
-        XCTAssertTrue(query.contains("vars { name version mdNumMissing mdNumDisabled mdResyncAction mdResyncPos mdResyncDt }"))
+        XCTAssertTrue(query.contains("vars { name version mdColor mdNumMissing mdNumDisabled mdResyncAction mdResyncPos mdResyncDt }"))
         XCTAssertTrue(query.contains("parityCheckStatus { status }"))
         XCTAssertFalse(query.contains("example-key"))
     }
