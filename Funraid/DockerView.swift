@@ -1,0 +1,362 @@
+import Foundation
+import ImageIO
+import SwiftUI
+import Synchronization
+
+struct DockerView: View {
+    let state: FunraidState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var editingConnection = false
+
+    var body: some View {
+        List {
+            if let error = state.dockerError {
+                errorSection(error)
+            }
+
+            if let reading = state.dockerReading {
+                Section {
+                    if reading.isPartial {
+                        Label("Some container details are unavailable", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(Color.mochaWarning)
+                    }
+                    if reading.containers.isEmpty {
+                        Text("No Docker containers found")
+                    }
+                    ForEach(reading.containers) { container in
+                        containerRow(container)
+                    }
+                }
+                .listRowBackground(Color.mochaSurface)
+            }
+        }
+        .foregroundStyle(Color.mochaText)
+        .scrollContentBackground(.hidden)
+        .background(Color.mochaBase)
+        .navigationTitle("Docker")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await state.refreshDocker() }
+        .task(id: state.generation) { await state.refreshDocker() }
+        .overlay {
+            if state.dockerReading == nil, state.dockerError == nil {
+                ProgressView("Loading Docker containers")
+                    .padding()
+                    .background(Color.mochaSurface, in: RoundedRectangle(cornerRadius: 14))
+            }
+        }
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Button {
+                    Task { await state.refreshDocker() }
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                        .accessibilityLabel("Refresh Docker")
+                }
+                .disabled(state.isLoadingDocker)
+            }
+        }
+        .sheet(isPresented: $editingConnection) {
+            NavigationStack {
+                ConnectionView(state: state, editing: true) {
+                    editingConnection = false
+                }
+                .navigationTitle("Connection")
+                .navigationBarTitleDisplayMode(.inline)
+            }
+        }
+    }
+
+    private func errorSection(_ error: any Error) -> some View {
+        let permissionRequired = error as? DockerReadError == .permissionRequired
+        let rejectedKey = error as? UnraidError == .rejectedKey
+        return Section {
+            Label(errorMessage(error), systemImage: "exclamationmark.triangle")
+                .foregroundStyle(Color.mochaWarning)
+            if let reading = state.dockerReading {
+                Text("Stale · Last updated \(reading.fetchedAt.formatted(.dateTime.month().day().hour().minute()))")
+                    .font(.footnote)
+                    .foregroundStyle(Color.mochaWarning)
+            }
+            if permissionRequired {
+                Text("In Unraid, open Settings → Management Access → API Keys. Create a key with Docker read access and your existing permissions, including Array and Vars read access. Enter it under New API key and tap Save connection.")
+                    .font(.footnote)
+            }
+            if permissionRequired || rejectedKey {
+                Button("Connection Settings") { editingConnection = true }
+            } else {
+                Button("Retry") {
+                    Task { await state.refreshDocker() }
+                }
+                .disabled(state.isLoadingDocker)
+            }
+        }
+        .listRowBackground(Color.mochaSurface)
+    }
+
+    private func errorMessage(_ error: any Error) -> String {
+        if let dockerError = error as? DockerReadError { return dockerError.localizedDescription }
+        switch error as? UnraidError {
+        case .rejectedKey: return "Unraid rejected the saved API key"
+        case .timedOut, .unreachable, .untrustedCertificate, .redirected: return error.localizedDescription
+        default: return DockerReadError.unavailable.localizedDescription
+        }
+    }
+
+    private func containerRow(_ container: DockerContainer) -> some View {
+        HStack(alignment: .top, spacing: 9) {
+            DockerIconView(url: container.iconURL, generation: state.generation, state: state)
+                .id(container.iconURL)
+
+            VStack(alignment: .leading, spacing: 4) {
+                Text(container.name)
+                    .font(.headline)
+                containerStatus(container)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
+    }
+
+    @ViewBuilder
+    private func containerStatus(_ container: DockerContainer) -> some View {
+        let running = Text(container.state.rawValue)
+            .accessibilityLabel("Container state")
+            .accessibilityValue(container.state.rawValue)
+        let update = Text(container.update.rawValue)
+            .foregroundStyle(container.update == .available ? Color.mochaWarning : Color.mochaText)
+            .accessibilityLabel("Update status")
+            .accessibilityValue(container.update.rawValue)
+
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: 4) {
+                running
+                update
+                Text("Autostart \(container.autostart.rawValue)")
+            }
+        } else {
+            DockerStatusColumns {
+                running.padding(.trailing, 5)
+                statusCell {
+                    update.padding(.trailing, 5)
+                }
+                statusCell {
+                    Text("Auto \(container.autostart.rawValue)")
+                        .accessibilityLabel("Autostart")
+                        .accessibilityValue(container.autostart.rawValue)
+                }
+            }
+            .font(.caption)
+        }
+    }
+
+    private func statusCell<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        content()
+            .padding(.leading, 5)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                Rectangle()
+                    .fill(Color.mochaText.opacity(0.16))
+                    .frame(width: 1)
+                    .accessibilityHidden(true)
+            }
+    }
+}
+
+private struct DockerStatusColumns: Layout {
+    // Keep the columns aligned across rows and reserve more room for the update label.
+    private let shares: [CGFloat] = [0.27, 0.46, 0.27]
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width: CGFloat
+        if let proposedWidth = proposal.width, proposedWidth.isFinite {
+            width = proposedWidth
+        } else {
+            width = zip(subviews, shares).map { view, share in
+                view.sizeThatFits(.unspecified).width / share
+            }.max() ?? 0
+        }
+        let height = zip(subviews, shares).map { view, share in
+            view.sizeThatFits(ProposedViewSize(width: width * share, height: nil)).height
+        }.max() ?? 0
+        return CGSize(width: width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var x = bounds.minX
+        for (view, share) in zip(subviews, shares) {
+            let width = bounds.width * share
+            view.place(at: CGPoint(x: x, y: bounds.minY), anchor: .topLeading,
+                       proposal: ProposedViewSize(width: width, height: nil))
+            x += width
+        }
+    }
+}
+
+private struct DockerIconView: View {
+    let url: URL?
+    let generation: UUID
+    let state: FunraidState
+    @State private var image: CGImage?
+
+    var body: some View {
+        Group {
+            if let image, state.generation == generation {
+                Image(decorative: image, scale: 1)
+                    .resizable()
+                    .scaledToFit()
+            } else {
+                Image(systemName: "shippingbox")
+                    .foregroundStyle(Color.mochaAccent)
+            }
+        }
+        .frame(width: 34, height: 34)
+        .accessibilityHidden(true)
+        .task(id: generation) {
+            image = nil
+            guard state.generation == generation, let url, let origin = state.profile?.origin else { return }
+            let loaded = await state.dockerIcons.image(from: url, serverOrigin: origin)
+            if state.generation == generation, !Task.isCancelled { image = loaded }
+        }
+    }
+}
+
+@MainActor
+final class DockerIconLoader {
+    let cache = NSCache<NSURL, CGImage>()
+    private let session: URLSession
+    private var generation = UUID()
+    private var downloads: [URL: Task<CGImage?, Never>] = [:]
+    private var activeDownloads = 0
+    private var waiting: [CheckedContinuation<Void, Never>] = []
+
+    init(configuration: URLSessionConfiguration = .ephemeral) {
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
+        configuration.urlCredentialStorage = nil
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.timeoutIntervalForRequest = 15
+        configuration.timeoutIntervalForResource = 15
+        session = URLSession(configuration: configuration)
+        cache.countLimit = 64
+        cache.totalCostLimit = 4 * 1024 * 1024
+    }
+
+    func image(from url: URL, serverOrigin: URL) async -> CGImage? {
+        guard !Task.isCancelled, DockerContainer.permitsIconURL(url, serverOrigin: serverOrigin) else { return nil }
+        if let cached = cache.object(forKey: url as NSURL) { return cached }
+        if let download = downloads[url] { return await download.value }
+
+        let requestedGeneration = generation
+        let download = Task<CGImage?, Never> {
+            defer {
+                if generation == requestedGeneration { downloads[url] = nil }
+            }
+            guard await acquireSlot(for: requestedGeneration) else { return nil }
+            defer { releaseSlot(for: requestedGeneration) }
+
+            let image = await Self.download(url, from: serverOrigin, using: session)
+            guard let image, generation == requestedGeneration, !Task.isCancelled else { return nil }
+            cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
+            return image
+        }
+        downloads[url] = download
+        return await download.value
+    }
+
+    func reset() {
+        generation = UUID()
+        cache.removeAllObjects()
+        for download in downloads.values { download.cancel() }
+        downloads.removeAll()
+        activeDownloads = 0
+        for waiter in waiting { waiter.resume() }
+        waiting.removeAll()
+    }
+
+    private func acquireSlot(for requestedGeneration: UUID) async -> Bool {
+        guard generation == requestedGeneration, !Task.isCancelled else { return false }
+        if activeDownloads < 4 {
+            activeDownloads += 1
+            return true
+        }
+        await withCheckedContinuation { waiting.append($0) }
+        return generation == requestedGeneration && !Task.isCancelled
+    }
+
+    private func releaseSlot(for requestedGeneration: UUID) {
+        guard generation == requestedGeneration else { return }
+        if waiting.isEmpty {
+            activeDownloads -= 1
+        } else {
+            waiting.removeFirst().resume()
+        }
+    }
+
+    private nonisolated static func download(_ url: URL, from origin: URL, using session: URLSession) async -> CGImage? {
+        let byteLimit = 2 * 1024 * 1024
+        let delegate = DockerIconRedirects(serverOrigin: origin)
+        do {
+            let (bytes, response) = try await session.bytes(for: URLRequest(url: url), delegate: delegate)
+            defer { bytes.task.cancel() }
+            guard let response = response as? HTTPURLResponse,
+                  (200..<300).contains(response.statusCode),
+                  response.expectedContentLength <= byteLimit else { return nil }
+
+            var data = Data()
+            if response.expectedContentLength > 0 {
+                data.reserveCapacity(Int(response.expectedContentLength))
+            }
+            for try await byte in bytes {
+                guard data.count < byteLimit else { return nil }
+                data.append(byte)
+            }
+            try Task.checkCancellation()
+            guard let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
+            let options = [
+                kCGImageSourceCreateThumbnailFromImageAlways: true,
+                kCGImageSourceCreateThumbnailWithTransform: true,
+                kCGImageSourceThumbnailMaxPixelSize: 128
+            ] as CFDictionary
+            return CGImageSourceCreateThumbnailAtIndex(source, 0, options)
+        } catch {
+            return nil
+        }
+    }
+}
+
+final class DockerIconRedirects: NSObject, URLSessionTaskDelegate {
+    private let serverOrigin: URL
+    private let redirects = Mutex(0)
+
+    init(serverOrigin: URL) {
+        self.serverOrigin = serverOrigin
+    }
+
+    func redirectRequest(_ proposed: URLRequest) -> URLRequest? {
+        guard let url = proposed.url, DockerContainer.permitsIconURL(url, serverOrigin: serverOrigin) else { return nil }
+        return redirects.withLock { count in
+            guard count < 3 else { return nil }
+            count += 1
+            return URLRequest(url: url)
+        }
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void
+    ) {
+        completionHandler(redirectRequest(request))
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
+        completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void
+    ) {
+        let disposition: URLSession.AuthChallengeDisposition =
+            challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust
+            ? .performDefaultHandling : .cancelAuthenticationChallenge
+        completionHandler(disposition, nil)
+    }
+}

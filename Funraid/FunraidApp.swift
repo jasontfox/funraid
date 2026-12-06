@@ -35,8 +35,10 @@ struct FunraidApp: App {
 final class FunraidState {
     private let store = ServerProfileStore()
     private let client = UnraidClient()
+    let dockerIcons = DockerIconLoader()
     private var started = false
-    private var generation = UUID()
+    private(set) var generation = UUID()
+    private var dockerLoad: Task<Void, Never>?
 
     private(set) var profile: ServerProfile?
     private(set) var reading: DashboardReading?
@@ -44,6 +46,9 @@ final class FunraidState {
     private(set) var refreshError: String?
     private(set) var isLoadingProfile = true
     private(set) var isRefreshing = false
+    private(set) var dockerReading: DockerReading?
+    private(set) var dockerError: (any Error)?
+    var isLoadingDocker: Bool { dockerLoad != nil }
 
     func start() async {
         guard !started else { return }
@@ -100,8 +105,41 @@ final class FunraidState {
         setProfile(nil, reading: nil)
     }
 
+    func refreshDocker() async {
+        if let dockerLoad {
+            await dockerLoad.value
+            return
+        }
+        guard let profile, !Task.isCancelled else { return }
+        let requestedGeneration = generation
+        // A pull to refresh and a screen entry can share a load even if one view task goes away.
+        let load = Task {
+            defer {
+                if generation == requestedGeneration { dockerLoad = nil }
+            }
+            do {
+                let fresh = try await client.dockerContainers(for: profile)
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                dockerReading = fresh
+                dockerError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                dockerError = error
+            }
+        }
+        dockerLoad = load
+        await load.value
+    }
+
     private func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
+        dockerLoad?.cancel()
+        dockerLoad = nil
+        dockerReading = nil
+        dockerError = nil
+        dockerIcons.reset()
         self.profile = profile
         self.reading = reading
         refreshError = nil
