@@ -1,0 +1,118 @@
+import Foundation
+import Observation
+import SwiftUI
+
+@main
+struct FunraidApp: App {
+    @State private var state = FunraidState()
+
+    var body: some Scene {
+        WindowGroup {
+            NavigationStack {
+                Group {
+                    if state.isLoadingProfile {
+                        ProgressView("Loading connection")
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .background(Color.mochaBase)
+                    } else if state.profile == nil {
+                        ConnectionView(state: state)
+                    } else {
+                        DashboardView(state: state)
+                    }
+                }
+                .navigationTitle("Funraid")
+                .toolbarBackground(Color.mochaBase, for: .navigationBar)
+            }
+            .tint(Color.mochaAccent)
+            .preferredColorScheme(.dark)
+            .task { await state.start() }
+        }
+    }
+}
+
+@Observable
+@MainActor
+final class FunraidState {
+    private let store = ServerProfileStore()
+    private let client = UnraidClient()
+    private var started = false
+    private var generation = UUID()
+
+    private(set) var profile: ServerProfile?
+    private(set) var reading: DashboardReading?
+    private(set) var startupError: String?
+    private(set) var refreshError: String?
+    private(set) var isLoadingProfile = true
+    private(set) var isRefreshing = false
+
+    func start() async {
+        guard !started else { return }
+        started = true
+        do {
+            profile = try store.load()
+            isLoadingProfile = false
+            await refresh()
+        } catch {
+            startupError = error.localizedDescription
+            isLoadingProfile = false
+        }
+    }
+
+    func connect(address: String, enteredKey: String) async throws {
+        let origin = try ServerProfile.normalizedOrigin(address)
+        let key = enteredKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        let candidate = try ServerProfile(
+            address: origin.absoluteString,
+            apiKey: key.isEmpty && profile?.origin == origin ? profile?.apiKey ?? "" : key
+        )
+        let fresh = try await client.dashboard(for: candidate)
+        guard fresh.version != nil else { throw UnraidError.unknownVersion }
+        try Task.checkCancellation()
+        try store.save(candidate)
+
+        setProfile(candidate, reading: fresh)
+        startupError = nil
+    }
+
+    func refresh() async {
+        guard let profile, !isRefreshing else { return }
+        let requestedGeneration = generation
+        isRefreshing = true
+        defer {
+            if generation == requestedGeneration { isRefreshing = false }
+        }
+
+        do {
+            let fresh = try await client.dashboard(for: profile)
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            reading = fresh
+            refreshError = nil
+        } catch is CancellationError {
+            return
+        } catch {
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            refreshError = error.localizedDescription
+        }
+    }
+
+    func removeProfile() throws {
+        try store.remove()
+        setProfile(nil, reading: nil)
+    }
+
+    private func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
+        generation = UUID()
+        self.profile = profile
+        self.reading = reading
+        refreshError = nil
+        isRefreshing = false
+    }
+}
+
+extension Color {
+    static let mochaBase = Color("MochaBase")
+    static let mochaSurface = Color("MochaSurface")
+    static let mochaText = Color("MochaText")
+    static let mochaAccent = Color("MochaAccent")
+    static let mochaWarning = Color("MochaWarning")
+}
