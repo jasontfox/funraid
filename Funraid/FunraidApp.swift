@@ -37,12 +37,14 @@ final class FunraidState {
     private let client: UnraidClient
     private let overviewReader: @Sendable (ServerProfile) async throws -> ServerOverviewReading
     private let sharesReader: @Sendable (ServerProfile) async throws -> SharesReading
+    private let pluginsReader: @Sendable (ServerProfile) async throws -> PluginsReading
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
     private var dockerLoad: Task<Void, Never>?
     private var overviewLoad: Task<Void, Never>?
     private var sharesLoad: Task<Void, Never>?
+    private var pluginsLoad: Task<Void, Never>?
 
     private(set) var profile: ServerProfile?
     private(set) var reading: DashboardReading?
@@ -59,15 +61,20 @@ final class FunraidState {
     private(set) var sharesReading: SharesReading?
     private(set) var sharesError: (any Error)?
     var isLoadingShares: Bool { sharesLoad != nil }
+    private(set) var pluginsReading: PluginsReading?
+    private(set) var pluginsError: (any Error)?
+    var isLoadingPlugins: Bool { pluginsLoad != nil }
 
     init(
         sharesReader: (@Sendable (ServerProfile) async throws -> SharesReading)? = nil,
-        overviewReader: (@Sendable (ServerProfile) async throws -> ServerOverviewReading)? = nil
+        overviewReader: (@Sendable (ServerProfile) async throws -> ServerOverviewReading)? = nil,
+        pluginsReader: (@Sendable (ServerProfile) async throws -> PluginsReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
         self.overviewReader = overviewReader ?? { try await client.serverOverview(for: $0) }
         self.sharesReader = sharesReader ?? { try await client.shares(for: $0) }
+        self.pluginsReader = pluginsReader ?? { try await client.installedPlugins(for: $0) }
     }
 
     func start() async {
@@ -207,6 +214,33 @@ final class FunraidState {
         await load.value
     }
 
+    func refreshPlugins() async {
+        if let pluginsLoad {
+            await pluginsLoad.value
+            return
+        }
+        guard let profile, !Task.isCancelled else { return }
+        let requestedGeneration = generation
+        let load = Task {
+            defer {
+                if generation == requestedGeneration { pluginsLoad = nil }
+            }
+            do {
+                let fresh = try await pluginsReader(profile)
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                pluginsReading = fresh
+                pluginsError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                pluginsError = error
+            }
+        }
+        pluginsLoad = load
+        await load.value
+    }
+
     func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
         dockerLoad?.cancel()
@@ -222,6 +256,10 @@ final class FunraidState {
         sharesLoad = nil
         sharesReading = nil
         sharesError = nil
+        pluginsLoad?.cancel()
+        pluginsLoad = nil
+        pluginsReading = nil
+        pluginsError = nil
         self.profile = profile
         self.reading = reading
         refreshError = nil

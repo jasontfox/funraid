@@ -1,6 +1,6 @@
 # Funraid feature iteration plan
 
-Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.4.0, with Server Overview, array and parity status, attached drives, Docker inventory, and Shares. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
+Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.5.0, with Server Overview, array and parity status, attached drives, Docker inventory, Shares, and Plugins. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
 
 ## Read-only roadmap
 
@@ -10,7 +10,7 @@ The order below is the default. Each row defines a first useful release or a dis
 | --- | --- | --- |
 | 1 | **Server Overview (v0.3.0).** Show server identity, uptime, CPU usage, and memory usage for the saved server. | Verified `info.os`, `metrics.cpu`, and `metrics.memory` on Unraid 7.4.1. Charts, polling, hardware details, and multiple profiles remain future slices. [Server Overview design and verification](designs/funraid-server-overview.md) |
 | 2 | **Shares (v0.4.0).** List share names and available space. Defer per-share usage until a reliable source is available. | Verified names and capacity on Unraid 7.4.1. Disk-share rows and Shares permission denial were checked with fixtures. Track file browsing and export settings as separate capabilities. [Shares design and verification](designs/funraid-shares.md) |
-| 3 | **Apps and plugins.** List installed Unraid plugins with their version when reported. Use the existing Docker screen for installed containers. | Compare `plugins` and `installedUnraidPlugins` with the Plugins tab. Research catalog browsing separately before scoping a Community Applications release. [Community Applications](https://docs.unraid.net/community-applications/) |
+| 3 | **Apps and plugins (v0.5.0).** List installed Unraid OS plugin names. Use Docker for installed containers. | Verified `installedUnraidPlugins` on Unraid 7.4.1. Defer versions and catalog browsing until a supported source is verified. [Plugins design and verification](designs/funraid-plugins.md) [Community Applications](https://docs.unraid.net/community-applications/) |
 | 4 | **Virtual Machines.** List guest names and power states. | Inspect `vms.domains`. Verify running and stopped guests where available and distinguish a disabled or unavailable VM service from an empty inventory. |
 | 5 | **Storage detail.** Extend the Storage screen with pool capacity and drive health where available. Evaluate parity history as its own slice if it needs a separate screen. | Compare `array`, `disks`, and `parityHistory` with Main and the parity history view. Verify which pool and SMART readings are supported and keep array-slot and physical-drive identities distinct. |
 | 6 | **Notifications.** Show severity, message, and time for recent unread notifications. | Inspect `notifications.overview` and the filtered list. Compare counts and ordering with the WebGUI. Verify the page limit and the empty state. |

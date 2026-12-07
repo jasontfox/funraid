@@ -77,6 +77,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Shares", systemImage: "folder")
                 }
+                NavigationLink {
+                    PluginsView(state: state)
+                } label: {
+                    Label("Plugins", systemImage: "puzzlepiece")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
