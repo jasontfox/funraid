@@ -1,0 +1,7 @@
+# Funraid Network and Services concepts brief
+
+**Author** @jasontfox
+
+Show names and operational states for interfaces and the availability flags Unraid publishes for its services. Keep this read separate from changing network settings or testing external access. [Unraid Network Settings](https://docs.unraid.net/unraid-os/getting-started/set-up-unraid/customize-unraid-settings/#network-settings)
+
+Both saved keys returned five named interfaces from Unraid 7.4.1. Three reported `up` and two reported `unknown`. The services read returned one row for Unraid API with `online: true`. The interface query requires INFO read access and reflects operating-system interface state. The services query requires SERVICES read access and exposes the API service and optional Dynamic Remote Access service. The latter’s `online` value reflects configuration. It does not establish that an external connection succeeds. [Interface resolver](https://github.com/unraid/api/blob/v4.37.11/api/src/unraid-api/graph/resolvers/info/network/network.resolver.ts) · [Interface service](https://github.com/unraid/api/blob/v4.37.11/api/src/unraid-api/graph/resolvers/info/network/network.service.ts) · [Services resolver](https://github.com/unraid/api/blob/v4.37.11/api/src/unraid-api/graph/services/services.resolver.ts) · [Minimum tagged schema](https://github.com/unraid/api/blob/v4.37.11/api/generated-schema.graphql)

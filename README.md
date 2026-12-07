@@ -24,6 +24,8 @@ Open **Virtual Machines** to see each guest’s name and current power state. Th
 
 Open **Notifications** to read the first page of unread Unraid notices, warnings, and alerts. It uses Notifications read access (`NOTIFICATIONS:READ_ANY`) and leaves entries unread.
 
+Open **Network and Services** for the server’s reported interface states and service status. Interfaces use Information read access (`INFO:READ_ANY`). Reported services use Services read access (`SERVICES:READ_ANY`). Each section can load with its own grant.
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture
