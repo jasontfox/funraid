@@ -21,6 +21,9 @@
 		A1000000000000000000000D /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* DockerView.swift */; };
 		A1000000000000000000000E /* ServerOverviewReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* ServerOverviewReading.swift */; };
 		A10000000000000000000011 /* SharesReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* SharesReading.swift */; };
+		A10000000000000000000032 /* BootDevicesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000035 /* BootDevicesView.swift */; };
+		A10000000000000000000031 /* BootDevicesClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000034 /* BootDevicesClient.swift */; };
+		A10000000000000000000030 /* BootDevicesReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000033 /* BootDevicesReading.swift */; };
 		A1000000000000000000002E /* SystemLogView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000031 /* SystemLogView.swift */; };
 		A1000000000000000000002D /* SystemLogClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000030 /* SystemLogClient.swift */; };
 		A1000000000000000000002C /* SystemLogReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002F /* SystemLogReading.swift */; };
@@ -45,6 +48,7 @@
 		A10000000000000000000012 /* SharesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* SharesView.swift */; };
 		A10000000000000000000010 /* ServerOverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* ServerOverviewTests.swift */; };
 		A10000000000000000000013 /* SharesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* SharesTests.swift */; };
+		A10000000000000000000033 /* BootDevicesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000036 /* BootDevicesTests.swift */; };
 		A1000000000000000000002F /* SystemLogTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000032 /* SystemLogTests.swift */; };
 		A1000000000000000000002B /* PowerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002E /* PowerTests.swift */; };
 		A10000000000000000000027 /* NetworkServicesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000002A /* NetworkServicesTests.swift */; };
@@ -84,6 +88,9 @@
 		A20000000000000000000010 /* DockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerView.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* ServerOverviewReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* SharesReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesReading.swift; sourceTree = "<group>"; };
+		A20000000000000000000035 /* BootDevicesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootDevicesView.swift; sourceTree = "<group>"; };
+		A20000000000000000000034 /* BootDevicesClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootDevicesClient.swift; sourceTree = "<group>"; };
+		A20000000000000000000033 /* BootDevicesReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootDevicesReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000031 /* SystemLogView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLogView.swift; sourceTree = "<group>"; };
 		A20000000000000000000030 /* SystemLogClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLogClient.swift; sourceTree = "<group>"; };
 		A2000000000000000000002F /* SystemLogReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLogReading.swift; sourceTree = "<group>"; };
@@ -108,6 +115,7 @@
 		A20000000000000000000015 /* SharesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesView.swift; sourceTree = "<group>"; };
 		A20000000000000000000013 /* ServerOverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000016 /* SharesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000036 /* BootDevicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootDevicesTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000032 /* SystemLogTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SystemLogTests.swift; sourceTree = "<group>"; };
 		A2000000000000000000002E /* PowerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PowerTests.swift; sourceTree = "<group>"; };
 		A2000000000000000000002A /* NetworkServicesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NetworkServicesTests.swift; sourceTree = "<group>"; };
@@ -144,6 +152,9 @@
 				A20000000000000000000010 /* DockerView.swift */,
 				A20000000000000000000011 /* ServerOverviewReading.swift */,
 				A20000000000000000000014 /* SharesReading.swift */,
+				A20000000000000000000035 /* BootDevicesView.swift */,
+				A20000000000000000000034 /* BootDevicesClient.swift */,
+				A20000000000000000000033 /* BootDevicesReading.swift */,
 				A20000000000000000000031 /* SystemLogView.swift */,
 				A20000000000000000000030 /* SystemLogClient.swift */,
 				A2000000000000000000002F /* SystemLogReading.swift */,
@@ -183,6 +194,7 @@
 				A2000000000000000000000F /* DockerClientTests.swift */,
 				A20000000000000000000013 /* ServerOverviewTests.swift */,
 				A20000000000000000000016 /* SharesTests.swift */,
+				A20000000000000000000036 /* BootDevicesTests.swift */,
 				A20000000000000000000032 /* SystemLogTests.swift */,
 				A2000000000000000000002E /* PowerTests.swift */,
 				A2000000000000000000002A /* NetworkServicesTests.swift */,
@@ -286,6 +298,9 @@
 				A1000000000000000000000D /* DockerView.swift in Sources */,
 				A1000000000000000000000E /* ServerOverviewReading.swift in Sources */,
 				A10000000000000000000011 /* SharesReading.swift in Sources */,
+				A10000000000000000000032 /* BootDevicesView.swift in Sources */,
+				A10000000000000000000031 /* BootDevicesClient.swift in Sources */,
+				A10000000000000000000030 /* BootDevicesReading.swift in Sources */,
 				A1000000000000000000002E /* SystemLogView.swift in Sources */,
 				A1000000000000000000002D /* SystemLogClient.swift in Sources */,
 				A1000000000000000000002C /* SystemLogReading.swift in Sources */,
@@ -323,6 +338,7 @@
 				A1000000000000000000000C /* DockerClientTests.swift in Sources */,
 				A10000000000000000000010 /* ServerOverviewTests.swift in Sources */,
 				A10000000000000000000013 /* SharesTests.swift in Sources */,
+				A10000000000000000000033 /* BootDevicesTests.swift in Sources */,
 				A1000000000000000000002F /* SystemLogTests.swift in Sources */,
 				A1000000000000000000002B /* PowerTests.swift in Sources */,
 				A10000000000000000000027 /* NetworkServicesTests.swift in Sources */,
@@ -376,12 +392,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.12.0;
+				MARKETING_VERSION = 0.13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -394,12 +410,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 12;
+				CURRENT_PROJECT_VERSION = 13;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.12.0;
+				MARKETING_VERSION = 0.13.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
