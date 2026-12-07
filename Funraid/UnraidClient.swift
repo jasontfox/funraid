@@ -121,6 +121,30 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
+    func storageDetail(for profile: ServerProfile) async throws -> StorageDetailReading {
+        let query = """
+            query FunraidStorageDetail {
+              array {
+                capacity { kilobytes { total used free } }
+                disks { idx name status fsSize fsUsed fsFree numErrors }
+                caches { idx name status fsSize fsUsed fsFree numErrors }
+              }
+            }
+            """
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw StorageDetailError.permissionRequired
+        default: throw StorageDetailError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(StorageDetailResponse.self, from: data) else {
+            throw StorageDetailError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -296,6 +320,129 @@ struct UnraidClient: Sendable {
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             value = try? container.decode(Value.self)
+        }
+    }
+
+    private struct StorageDetailResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> StorageDetailReading {
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            if errors?.contains(where: {
+                ($0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED") && $0.affects(["array"])
+            }) == true {
+                throw StorageDetailError.permissionRequired
+            }
+            guard acceptData, let array = available(data?.array, at: ["array"]) else {
+                throw StorageDetailError.unavailable
+            }
+
+            var isPartial = errors?.contains { $0.path?.starts(with: ["array"]) == true } ?? false
+            let dataRows = devices(array.disks?.value, group: "disks", label: "Data", partial: &isPartial)
+            let poolRows = devices(array.caches?.value, group: "caches", label: "Pool", partial: &isPartial)
+            let capacity = arrayCapacity(array.capacity?.value?.kilobytes?.value, dataRows: dataRows,
+                                         rawCount: array.disks?.value?.count)
+            guard capacity != nil || dataRows != nil || poolRows != nil else {
+                throw StorageDetailError.unavailable
+            }
+            if capacity?.usedBytes == nil || capacity?.freeBytes == nil { isPartial = true }
+            return StorageDetailReading(capacity: capacity, dataDrives: dataRows, poolDevices: poolRows,
+                                        isPartial: isPartial, fetchedAt: .now)
+        }
+
+        private func arrayCapacity(
+            _ summary: CapacityFields?, dataRows: [StorageDevice]?, rawCount: Int?
+        ) -> StorageCapacity? {
+            guard let summary, let dataRows, !dataRows.isEmpty, dataRows.count == rawCount,
+                  dataRows.allSatisfy({ $0.capacity != nil }) else { return nil }
+            let path: [Response.PathComponent] = ["array", "capacity", "kilobytes"]
+            let total = decimalKB(available(summary.total?.value, at: path + ["total"]))
+            let used = dataRows.allSatisfy { $0.capacity?.usedBytes != nil }
+                ? decimalKB(available(summary.used?.value, at: path + ["used"])) : nil
+            let free = dataRows.allSatisfy { $0.capacity?.freeBytes != nil }
+                ? decimalKB(available(summary.free?.value, at: path + ["free"])) : nil
+            return StorageCapacity(totalKB: total, usedKB: used, freeKB: free)
+        }
+
+        private func devices(
+            _ items: [Tolerant<Device>]?, group: String, label: String, partial: inout Bool
+        ) -> [StorageDevice]? {
+            let listPath: [Response.PathComponent] = ["array", .field(group)]
+            guard let items = available(items, at: listPath) else {
+                partial = true
+                return nil
+            }
+            if items.isEmpty {
+                if errors?.contains(where: { $0.path?.starts(with: listPath) == true }) == true {
+                    partial = true
+                    return nil
+                }
+                return []
+            }
+            var indices: Set<Int> = []
+            let result = items.enumerated().compactMap { offset, item -> StorageDevice? in
+                let path = listPath + [.index(offset)]
+                guard let item = item.value, let index = available(item.idx?.value, at: path + ["idx"]),
+                      index >= 0, indices.insert(index).inserted else {
+                    partial = true
+                    return nil
+                }
+                let capacity = StorageCapacity(
+                    totalKB: available(item.fsSize?.value, at: path + ["fsSize"]),
+                    usedKB: available(item.fsUsed?.value, at: path + ["fsUsed"]),
+                    freeKB: available(item.fsFree?.value, at: path + ["fsFree"])
+                )
+                let name = UnraidClient.nonEmpty(available(item.name?.value, at: path + ["name"]))
+                let status = UnraidClient.nonEmpty(available(item.status?.value, at: path + ["status"]))
+                let count = available(item.numErrors?.value, at: path + ["numErrors"]).flatMap { $0 >= 0 ? $0 : nil }
+                if name == nil || status == nil || count == nil
+                    || capacity?.usedBytes == nil || capacity?.freeBytes == nil { partial = true }
+                return StorageDevice(id: index, name: name ?? "\(label) slot \(index)",
+                                     status: status, capacity: capacity, ioErrors: count)
+            }.sorted { $0.id < $1.id }
+            return result.isEmpty ? nil : result
+        }
+
+        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
+            Response.Failure.available(value, at: path, errors: errors)
+        }
+
+        private func decimalKB(_ value: String?) -> Int64? {
+            guard let value, value.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int64(value)
+        }
+
+        struct Values: Decodable {
+            let array: ArrayValues?
+        }
+
+        struct ArrayValues: Decodable {
+            let capacity: Tolerant<CapacityGroup>?
+            let disks: Tolerant<[Tolerant<Device>]>?
+            let caches: Tolerant<[Tolerant<Device>]>?
+        }
+
+        struct CapacityGroup: Decodable {
+            let kilobytes: Tolerant<CapacityFields>?
+        }
+
+        struct CapacityFields: Decodable {
+            let total: Tolerant<String>?
+            let used: Tolerant<String>?
+            let free: Tolerant<String>?
+        }
+
+        struct Device: Decodable {
+            let idx: Tolerant<Int>?
+            let name: Tolerant<String>?
+            let status: Tolerant<String>?
+            let fsSize: Tolerant<Int64>?
+            let fsUsed: Tolerant<Int64>?
+            let fsFree: Tolerant<Int64>?
+            let numErrors: Tolerant<Int64>?
         }
     }
 

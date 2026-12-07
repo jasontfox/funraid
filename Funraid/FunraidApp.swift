@@ -40,6 +40,7 @@ final class FunraidState {
     private let shares: FeatureLoad<SharesReading>
     private let plugins: FeatureLoad<PluginsReading>
     let virtualMachines: FeatureLoad<VirtualMachinesReading>
+    let storageDetail: FeatureLoad<StorageDetailReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
@@ -72,7 +73,8 @@ final class FunraidState {
         overviewReader: (@Sendable (ServerProfile) async throws -> ServerOverviewReading)? = nil,
         pluginsReader: (@Sendable (ServerProfile) async throws -> PluginsReading)? = nil,
         virtualMachinesReader: (@Sendable (ServerProfile) async throws -> VirtualMachinesReading)? = nil,
-        dockerReader: (@Sendable (ServerProfile) async throws -> DockerReading)? = nil
+        dockerReader: (@Sendable (ServerProfile) async throws -> DockerReading)? = nil,
+        storageDetailReader: (@Sendable (ServerProfile) async throws -> StorageDetailReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
@@ -81,6 +83,7 @@ final class FunraidState {
         shares = FeatureLoad(read: sharesReader ?? { try await client.shares(for: $0) })
         plugins = FeatureLoad(read: pluginsReader ?? { try await client.installedPlugins(for: $0) })
         virtualMachines = FeatureLoad(read: virtualMachinesReader ?? { try await client.virtualMachines(for: $0) })
+        storageDetail = FeatureLoad(read: storageDetailReader ?? { try await client.storageDetail(for: $0) })
     }
 
     func start() async {
@@ -161,6 +164,7 @@ final class FunraidState {
         shares.reset()
         plugins.reset()
         virtualMachines.reset()
+        storageDetail.reset()
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading

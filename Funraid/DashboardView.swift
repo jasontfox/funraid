@@ -62,6 +62,11 @@ struct DashboardView: View {
 
                 LabeledContent("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
                 attachedDrives(for: array)
+                NavigationLink {
+                    StorageDetailView(state: state)
+                } label: {
+                    Label("Storage Detail", systemImage: "internaldrive")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
