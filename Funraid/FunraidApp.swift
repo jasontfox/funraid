@@ -48,6 +48,7 @@ final class FunraidState {
     let power: FeatureLoad<PowerReading>
     let systemLog: FeatureLoad<SystemLogReading>
     let bootDevices: FeatureLoad<BootDevicesReading>
+    let serverSettings: [ServerSettingsGroup: FeatureLoad<ServerSettingsReading>]
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
@@ -88,7 +89,8 @@ final class FunraidState {
         reportedServicesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil,
         powerReader: (@Sendable (ServerProfile) async throws -> PowerReading)? = nil,
         systemLogReader: (@Sendable (ServerProfile) async throws -> SystemLogReading)? = nil,
-        bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil
+        bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil,
+        serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
@@ -105,6 +107,11 @@ final class FunraidState {
         power = FeatureLoad(read: powerReader ?? { try await client.fetchPower(for: $0) })
         systemLog = FeatureLoad(read: systemLogReader ?? { try await client.fetchSystemLog(for: $0) })
         bootDevices = FeatureLoad(read: bootDevicesReader ?? { try await client.fetchBootDevices(for: $0) })
+        let settingsReader: @Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading =
+            serverSettingsReader ?? { try await client.readServerSettings($0, for: $1) }
+        serverSettings = Dictionary(uniqueKeysWithValues: ServerSettingsGroup.allCases.map { group in
+            (group, FeatureLoad { profile in try await settingsReader(group, profile) })
+        })
     }
 
     func start() async {
@@ -180,12 +187,21 @@ final class FunraidState {
 
     func refreshNetworkAndServices() async {
         let requestedGeneration = generation
-        async let interfaces: Void = refreshNetworkGroup(networkInterfaces, generation: requestedGeneration)
-        async let services: Void = refreshNetworkGroup(reportedServices, generation: requestedGeneration)
+        async let interfaces: Void = refreshFeature(networkInterfaces, generation: requestedGeneration)
+        async let services: Void = refreshFeature(reportedServices, generation: requestedGeneration)
         _ = await (interfaces, services)
     }
 
-    private func refreshNetworkGroup(_ load: FeatureLoad<NetworkServicesReading>, generation requestedGeneration: UUID) async {
+    func refreshServerSettings() async {
+        let requestedGeneration = generation
+        await withTaskGroup(of: Void.self) { tasks in
+            for load in serverSettings.values {
+                tasks.addTask { await self.refreshFeature(load, generation: requestedGeneration) }
+            }
+        }
+    }
+
+    private func refreshFeature<Reading: Sendable>(_ load: FeatureLoad<Reading>, generation requestedGeneration: UUID) async {
         guard generation == requestedGeneration else { return }
         await load.refresh(for: profile)
     }
@@ -205,6 +221,7 @@ final class FunraidState {
         power.reset()
         systemLog.reset()
         bootDevices.reset()
+        serverSettings.values.forEach { $0.reset() }
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading
