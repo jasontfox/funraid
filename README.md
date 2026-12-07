@@ -18,6 +18,8 @@ Open **Shares** to see share names and the available space reported by Unraid. S
 
 Open **Plugins** to see installed Unraid OS plugin names from their manifest files. The screen uses the saved key and requires Configuration read access (`CONFIG:READ_ANY`).
 
+Open **Virtual Machines** to see each guest’s name and current power state. The screen requires Virtual Machines read access (`VMS:READ_ANY`). It reports when the inventory is unavailable, such as when Unraid’s VM Manager cannot provide a list.
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture
