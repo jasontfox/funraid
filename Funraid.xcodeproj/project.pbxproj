@@ -21,6 +21,8 @@
 		A1000000000000000000000D /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* DockerView.swift */; };
 		A1000000000000000000000E /* ServerOverviewReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* ServerOverviewReading.swift */; };
 		A10000000000000000000011 /* SharesReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* SharesReading.swift */; };
+		A1000000000000000000001F /* ParityHistoryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000022 /* ParityHistoryView.swift */; };
+		A1000000000000000000001E /* ParityHistoryReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000021 /* ParityHistoryReading.swift */; };
 		A1000000000000000000001C /* StorageDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001F /* StorageDetailView.swift */; };
 		A1000000000000000000001B /* StorageDetailReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001E /* StorageDetailReading.swift */; };
 		A10000000000000000000019 /* VirtualMachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* VirtualMachinesView.swift */; };
@@ -32,6 +34,7 @@
 		A10000000000000000000012 /* SharesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000015 /* SharesView.swift */; };
 		A10000000000000000000010 /* ServerOverviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000013 /* ServerOverviewTests.swift */; };
 		A10000000000000000000013 /* SharesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000016 /* SharesTests.swift */; };
+		A10000000000000000000020 /* ParityHistoryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000023 /* ParityHistoryTests.swift */; };
 		A1000000000000000000001D /* StorageDetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000020 /* StorageDetailTests.swift */; };
 		A1000000000000000000001A /* VirtualMachinesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001D /* VirtualMachinesTests.swift */; };
 		A10000000000000000000016 /* PluginsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000019 /* PluginsTests.swift */; };
@@ -66,6 +69,8 @@
 		A20000000000000000000010 /* DockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerView.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* ServerOverviewReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* SharesReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesReading.swift; sourceTree = "<group>"; };
+		A20000000000000000000022 /* ParityHistoryView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityHistoryView.swift; sourceTree = "<group>"; };
+		A20000000000000000000021 /* ParityHistoryReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityHistoryReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000001F /* StorageDetailView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageDetailView.swift; sourceTree = "<group>"; };
 		A2000000000000000000001E /* StorageDetailReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageDetailReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000001C /* VirtualMachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualMachinesView.swift; sourceTree = "<group>"; };
@@ -77,6 +82,7 @@
 		A20000000000000000000015 /* SharesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesView.swift; sourceTree = "<group>"; };
 		A20000000000000000000013 /* ServerOverviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000016 /* SharesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000023 /* ParityHistoryTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ParityHistoryTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000020 /* StorageDetailTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StorageDetailTests.swift; sourceTree = "<group>"; };
 		A2000000000000000000001D /* VirtualMachinesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualMachinesTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000019 /* PluginsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginsTests.swift; sourceTree = "<group>"; };
@@ -108,6 +114,8 @@
 				A20000000000000000000010 /* DockerView.swift */,
 				A20000000000000000000011 /* ServerOverviewReading.swift */,
 				A20000000000000000000014 /* SharesReading.swift */,
+				A20000000000000000000022 /* ParityHistoryView.swift */,
+				A20000000000000000000021 /* ParityHistoryReading.swift */,
 				A2000000000000000000001F /* StorageDetailView.swift */,
 				A2000000000000000000001E /* StorageDetailReading.swift */,
 				A2000000000000000000001C /* VirtualMachinesView.swift */,
@@ -134,6 +142,7 @@
 				A2000000000000000000000F /* DockerClientTests.swift */,
 				A20000000000000000000013 /* ServerOverviewTests.swift */,
 				A20000000000000000000016 /* SharesTests.swift */,
+				A20000000000000000000023 /* ParityHistoryTests.swift */,
 				A20000000000000000000020 /* StorageDetailTests.swift */,
 				A2000000000000000000001D /* VirtualMachinesTests.swift */,
 				A20000000000000000000019 /* PluginsTests.swift */,
@@ -232,6 +241,8 @@
 				A1000000000000000000000D /* DockerView.swift in Sources */,
 				A1000000000000000000000E /* ServerOverviewReading.swift in Sources */,
 				A10000000000000000000011 /* SharesReading.swift in Sources */,
+				A1000000000000000000001F /* ParityHistoryView.swift in Sources */,
+				A1000000000000000000001E /* ParityHistoryReading.swift in Sources */,
 				A1000000000000000000001C /* StorageDetailView.swift in Sources */,
 				A1000000000000000000001B /* StorageDetailReading.swift in Sources */,
 				A10000000000000000000019 /* VirtualMachinesView.swift in Sources */,
@@ -256,6 +267,7 @@
 				A1000000000000000000000C /* DockerClientTests.swift in Sources */,
 				A10000000000000000000010 /* ServerOverviewTests.swift in Sources */,
 				A10000000000000000000013 /* SharesTests.swift in Sources */,
+				A10000000000000000000020 /* ParityHistoryTests.swift in Sources */,
 				A1000000000000000000001D /* StorageDetailTests.swift in Sources */,
 				A1000000000000000000001A /* VirtualMachinesTests.swift in Sources */,
 				A10000000000000000000016 /* PluginsTests.swift in Sources */,
@@ -304,12 +316,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.7.0;
+				MARKETING_VERSION = 0.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -322,12 +334,12 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 7;
+				CURRENT_PROJECT_VERSION = 8;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.7.0;
+				MARKETING_VERSION = 0.8.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";

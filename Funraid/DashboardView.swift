@@ -67,6 +67,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Storage Detail", systemImage: "internaldrive")
                 }
+                NavigationLink {
+                    ParityHistoryView(state: state)
+                } label: {
+                    Label("Parity History", systemImage: "clock.arrow.circlepath")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
