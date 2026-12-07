@@ -30,6 +30,8 @@ Use an `UnraidClient` extension for a feature’s GraphQL operations and respons
 - Use `FeatureLoad` for a detail screen that follows this lifecycle. It owns the in-flight request, last successful reading, error, and invalidation. `FunraidState` resets each holder when the saved profile changes. Views keep their own operation, display model, and messages. [Virtual Machines implementation plan](designs/funraid-vms.md)
 - Keep core data available when optional fields vary by Unraid version or server configuration. Verify the request against the active schema on a live server. When schema validation identifies an absent optional field, a bounded retry can omit that field while preserving the core selection. Report permission and unrelated errors directly to the user.
 
+- For a potentially large read, verify which API arguments limit the upstream work and returned payload. Use available metadata to skip expensive reads, cap decoding and rendering separately, and keep raw logs out of diagnostics. [System Log design](designs/funraid-system-log.md)
+
 ## Visual treatment
 
 - Use native SwiftUI navigation, lists, and forms in Catppuccin Mocha. Use the existing background, surface, text, accent, and warning colors. Pair status color with visible text.

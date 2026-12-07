@@ -28,6 +28,8 @@ Open **Network and Services** for the server’s reported interface states and s
 
 Open **Power** to see reported UPS status, charge and estimated runtime. It uses Configuration read access (`CONFIG:READ_ANY`) and identifies readings that may be API defaults.
 
+Open **System Log** for the latest 25 lines of the current syslog. The screen uses Logs read access (`LOGS:READ_ANY`) and skips files over 8 MiB because Unraid scans the file to return the excerpt.
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture
