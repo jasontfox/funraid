@@ -33,6 +33,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Notifications", systemImage: "bell")
                 }
+                NavigationLink {
+                    NetworkServicesView(state: state)
+                } label: {
+                    Label("Network and Services", systemImage: "network")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
