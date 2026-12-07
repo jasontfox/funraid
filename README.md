@@ -26,6 +26,8 @@ Open **Notifications** to read the first page of unread Unraid notices, warnings
 
 Open **Network and Services** for the server’s reported interface states and service status. Interfaces use Information read access (`INFO:READ_ANY`). Reported services use Services read access (`SERVICES:READ_ANY`). Each section can load with its own grant.
 
+Open **Power** to see reported UPS status, charge and estimated runtime. It uses Configuration read access (`CONFIG:READ_ANY`) and identifies readings that may be API defaults.
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture
