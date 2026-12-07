@@ -49,6 +49,7 @@ final class FunraidState {
     let systemLog: FeatureLoad<SystemLogReading>
     let bootDevices: FeatureLoad<BootDevicesReading>
     let serverSettings: [ServerSettingsGroup: FeatureLoad<ServerSettingsReading>]
+    let remoteAccess: FeatureLoad<RemoteAccessReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
@@ -90,7 +91,8 @@ final class FunraidState {
         powerReader: (@Sendable (ServerProfile) async throws -> PowerReading)? = nil,
         systemLogReader: (@Sendable (ServerProfile) async throws -> SystemLogReading)? = nil,
         bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil,
-        serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil
+        serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil,
+        remoteAccessReader: (@Sendable (ServerProfile) async throws -> RemoteAccessReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
@@ -107,6 +109,7 @@ final class FunraidState {
         power = FeatureLoad(read: powerReader ?? { try await client.fetchPower(for: $0) })
         systemLog = FeatureLoad(read: systemLogReader ?? { try await client.fetchSystemLog(for: $0) })
         bootDevices = FeatureLoad(read: bootDevicesReader ?? { try await client.fetchBootDevices(for: $0) })
+        remoteAccess = FeatureLoad(read: remoteAccessReader ?? { try await client.readRemoteAccess(for: $0) })
         let settingsReader: @Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading =
             serverSettingsReader ?? { try await client.readServerSettings($0, for: $1) }
         serverSettings = Dictionary(uniqueKeysWithValues: ServerSettingsGroup.allCases.map { group in
@@ -222,6 +225,7 @@ final class FunraidState {
         systemLog.reset()
         bootDevices.reset()
         serverSettings.values.forEach { $0.reset() }
+        remoteAccess.reset()
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading
