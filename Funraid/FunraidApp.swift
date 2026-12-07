@@ -36,11 +36,13 @@ final class FunraidState {
     private let store = ServerProfileStore()
     private let client: UnraidClient
     private let overviewReader: @Sendable (ServerProfile) async throws -> ServerOverviewReading
+    private let sharesReader: @Sendable (ServerProfile) async throws -> SharesReading
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
     private var dockerLoad: Task<Void, Never>?
     private var overviewLoad: Task<Void, Never>?
+    private var sharesLoad: Task<Void, Never>?
 
     private(set) var profile: ServerProfile?
     private(set) var reading: DashboardReading?
@@ -54,11 +56,18 @@ final class FunraidState {
     private(set) var overviewReading: ServerOverviewReading?
     private(set) var overviewError: (any Error)?
     var isLoadingOverview: Bool { overviewLoad != nil }
+    private(set) var sharesReading: SharesReading?
+    private(set) var sharesError: (any Error)?
+    var isLoadingShares: Bool { sharesLoad != nil }
 
-    init(overviewReader: (@Sendable (ServerProfile) async throws -> ServerOverviewReading)? = nil) {
+    init(
+        sharesReader: (@Sendable (ServerProfile) async throws -> SharesReading)? = nil,
+        overviewReader: (@Sendable (ServerProfile) async throws -> ServerOverviewReading)? = nil
+    ) {
         let client = UnraidClient()
         self.client = client
         self.overviewReader = overviewReader ?? { try await client.serverOverview(for: $0) }
+        self.sharesReader = sharesReader ?? { try await client.shares(for: $0) }
     }
 
     func start() async {
@@ -171,6 +180,33 @@ final class FunraidState {
         await load.value
     }
 
+    func refreshShares() async {
+        if let sharesLoad {
+            await sharesLoad.value
+            return
+        }
+        guard let profile, !Task.isCancelled else { return }
+        let requestedGeneration = generation
+        let load = Task {
+            defer {
+                if generation == requestedGeneration { sharesLoad = nil }
+            }
+            do {
+                let fresh = try await sharesReader(profile)
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                sharesReading = fresh
+                sharesError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                sharesError = error
+            }
+        }
+        sharesLoad = load
+        await load.value
+    }
+
     func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
         dockerLoad?.cancel()
@@ -182,6 +218,10 @@ final class FunraidState {
         overviewLoad = nil
         overviewReading = nil
         overviewError = nil
+        sharesLoad?.cancel()
+        sharesLoad = nil
+        sharesReading = nil
+        sharesError = nil
         self.profile = profile
         self.reading = reading
         refreshError = nil

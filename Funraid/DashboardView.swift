@@ -72,6 +72,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Docker", systemImage: "shippingbox")
                 }
+                NavigationLink {
+                    SharesView(state: state)
+                } label: {
+                    Label("Shares", systemImage: "folder")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)

@@ -14,6 +14,8 @@ Open **Docker** to see the server's containers, including stopped containers, wi
 
 If Docker reports a permission error, create a replacement key in Unraid under **Settings → Management Access → API Keys**. Grant Docker, Array, and Vars read access (`DOCKER:READ_ANY`, `ARRAY:READ_ANY`, and `VARS:READ_ANY`). In Funraid, open **Connection Settings**, enter the key in **New API key**, and tap **Save connection**.
 
+Open **Shares** to see share names and the available space reported by Unraid. Shares backed by the same storage can show the same free space. Pull to refresh the list. To resolve a Shares permission error, save a replacement key in **Connection Settings** with Shares read access (`SHARE:READ_ANY`) and your existing permissions.
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture

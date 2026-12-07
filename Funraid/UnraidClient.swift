@@ -73,6 +73,22 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
+    func shares(for profile: ServerProfile) async throws -> SharesReading {
+        let query = "query FunraidShares { shares { name free } }"
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw SharesReadError.permissionRequired
+        default: throw SharesReadError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(SharesResponse.self, from: data) else {
+            throw SharesReadError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -241,6 +257,82 @@ struct UnraidClient: Sendable {
         let query: String
     }
 
+    // Decode one value or record without discarding its siblings if its type is unexpected.
+    private struct Tolerant<Value: Decodable>: Decodable {
+        let value: Value?
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            value = try? container.decode(Value.self)
+        }
+    }
+
+    private struct SharesResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> SharesReading {
+            let listPath: [Response.PathComponent] = ["shares"]
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            let denials = (errors ?? []).filter {
+                ($0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED")
+                    && ($0.affects(listPath) || $0.path?.starts(with: listPath) == true)
+            }
+            let needsPermission = !denials.isEmpty
+            guard acceptData,
+                  let items = Response.Failure.available(data?.shares, at: listPath, errors: errors) else {
+                throw needsPermission ? SharesReadError.permissionRequired : .unavailable
+            }
+            if items.isEmpty {
+                guard errors?.contains(where: { $0.path?.starts(with: listPath) == true }) != true else {
+                    throw needsPermission ? SharesReadError.permissionRequired : .unavailable
+                }
+                return SharesReading(rows: [], isPartial: false, needsPermission: false, fetchedAt: .now)
+            }
+
+            var occurrences: [String: Int] = [:]
+            var isPartial = errors?.contains { $0.path?.starts(with: listPath) == true } ?? false
+            let rows = items.enumerated().compactMap { index, item -> ShareRow? in
+                let path = listPath + [.index(index)]
+                guard let item = item.value,
+                      let name = Response.Failure.available(item.name?.value, at: path + ["name"], errors: errors),
+                      UnraidClient.nonEmpty(name) != nil else {
+                    isPartial = true
+                    return nil
+                }
+                let free = bytes(item.free?.value, at: path + ["free"])
+                if free == nil { isPartial = true }
+                let occurrence = occurrences[name, default: 0]
+                occurrences[name] = occurrence + 1
+                return ShareRow(id: .init(name: name, occurrence: occurrence), name: name, freeBytes: free)
+            }
+            guard !rows.isEmpty else {
+                throw needsPermission ? SharesReadError.permissionRequired : .unavailable
+            }
+            // Swift's stable sort keeps server order for names that compare equally.
+            let sorted = rows.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            return SharesReading(rows: sorted, isPartial: isPartial, needsPermission: needsPermission, fetchedAt: .now)
+        }
+
+        private func bytes(_ kilobytes: Int64?, at path: [Response.PathComponent]) -> Int64? {
+            guard let kilobytes = Response.Failure.available(kilobytes, at: path, errors: errors),
+                  kilobytes > 0 else { return nil }
+            let (value, overflow) = kilobytes.multipliedReportingOverflow(by: 1_000)
+            return overflow ? nil : value
+        }
+
+        struct Values: Decodable {
+            let shares: [Tolerant<Row>]?
+        }
+
+        struct Row: Decodable {
+            let name: Tolerant<String>?
+            let free: Tolerant<Int64>?
+        }
+    }
+
     private struct ServerOverviewResponse: Decodable {
         let data: Values?
         let errors: [Response.Failure]?
@@ -275,7 +367,7 @@ struct UnraidClient: Sendable {
             )
         }
 
-        private func available<Value>(_ scalar: Scalar<Value>?, at path: [Response.PathComponent]) -> Value? {
+        private func available<Value>(_ scalar: Tolerant<Value>?, at path: [Response.PathComponent]) -> Value? {
             Response.Failure.available(scalar?.value, at: path, errors: errors)
         }
 
@@ -291,27 +383,17 @@ struct UnraidClient: Sendable {
             value.flatMap { (0...100).contains($0) ? $0 : nil }
         }
 
-        // A malformed scalar should leave the rest of the snapshot readable.
-        struct Scalar<Value: Decodable>: Decodable {
-            let value: Value?
-
-            init(from decoder: any Decoder) throws {
-                let container = try decoder.singleValueContainer()
-                value = try? container.decode(Value.self)
-            }
-        }
-
         struct Values: Decodable {
             let info: Info?
             let metrics: Metrics?
         }
 
         struct Info: Decodable {
-            let time: Scalar<String>?
+            let time: Tolerant<String>?
             let os: OS?
 
             struct OS: Decodable {
-                let uptime: Scalar<String>?
+                let uptime: Tolerant<String>?
             }
         }
 
@@ -320,12 +402,12 @@ struct UnraidClient: Sendable {
             let memory: Memory?
 
             struct CPU: Decodable {
-                let percentTotal: Scalar<Double>?
+                let percentTotal: Tolerant<Double>?
             }
 
             struct Memory: Decodable {
-                let total: Scalar<Int64>?
-                let percentTotal: Scalar<Double>?
+                let total: Tolerant<Int64>?
+                let percentTotal: Tolerant<Double>?
             }
         }
     }
