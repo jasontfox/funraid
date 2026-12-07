@@ -8,6 +8,8 @@ Open `Funraid.xcodeproj` in Xcode with an iOS 26 SDK. Select your signing team f
 
 In Unraid, open **Settings → Management Access** to find the trusted HTTPS URL and create a read-only API key with access to server variables and the array. Use the Tailscale HTTPS URL when your iPhone is connected to the tailnet or a trusted LAN HTTPS URL for direct local access. Enter the server address and key in Funraid. After verifying and saving the connection, Funraid shows the server name, Unraid version, array status, and parity check activity. Expand **Attached drives** under **Storage** to see the data and parity drives returned by Unraid with their status codes.
 
+Open **Server Overview** to see server uptime, CPU usage, memory usage, and when Funraid fetched the readings. Pull to refresh. The screen uses the saved API key and requires server information read access (`INFO:READ_ANY`). If the screen reports a permission error, create a replacement key with that access and the read permissions you already use. Save it in **Connection Settings**.
+
 Open **Docker** to see the server's containers, including stopped containers, with their running state, update status, and autostart setting. Pull to refresh. Docker uses the same saved API key as Storage and requires Docker read access.
 
 If Docker reports a permission error, create a replacement key in Unraid under **Settings → Management Access → API Keys**. Grant Docker, Array, and Vars read access (`DOCKER:READ_ANY`, `ARRAY:READ_ANY`, and `VARS:READ_ANY`). In Funraid, open **Connection Settings**, enter the key in **New API key**, and tap **Save connection**.
@@ -16,7 +18,7 @@ Run the tests from **Product → Test** in Xcode.
 
 ## Architecture
 
-Use the [shared architecture and feature patterns](docs/architecture.md) when designing a new Funraid feature.
+Use the [feature iteration plan](docs/feature-iteration-plan.md) to scope, verify, and release the next Unraid management area. Follow the [shared architecture and UI patterns](docs/architecture.md) when designing and implementing it.
 
 ## Branches
 

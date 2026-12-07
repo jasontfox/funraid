@@ -278,7 +278,7 @@ final class DockerClientTests: XCTestCase {
     }
 }
 
-private final class FixtureProtocol: URLProtocol, @unchecked Sendable {
+final class FixtureProtocol: URLProtocol, @unchecked Sendable {
     struct Reply: Sendable {
         let status: Int
         let data: Data

@@ -23,6 +23,11 @@ struct DashboardView: View {
             Section("Server") {
                 LabeledContent("Name", value: state.reading?.name ?? "Unavailable")
                 LabeledContent("Unraid version", value: state.reading?.version ?? "Unavailable")
+                NavigationLink {
+                    ServerOverviewView(state: state)
+                } label: {
+                    Label("Server Overview", systemImage: "server.rack")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
