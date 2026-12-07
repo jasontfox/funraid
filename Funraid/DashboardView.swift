@@ -92,6 +92,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Parity History", systemImage: "clock.arrow.circlepath")
                 }
+                NavigationLink {
+                    BootDevicesView(state: state)
+                } label: {
+                    Label("Boot Devices", systemImage: "externaldrive")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
