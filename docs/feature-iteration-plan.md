@@ -1,6 +1,6 @@
 # Funraid feature iteration plan
 
-Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.3.0, with Server Overview, array and parity status, attached drives, and Docker inventory. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
+Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.4.0, with Server Overview, array and parity status, attached drives, Docker inventory, and Shares. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
 
 ## Read-only roadmap
 
@@ -9,7 +9,7 @@ The order below is the default. Each row defines a first useful release or a dis
 | Order | Area and first release | API lead and live comparison |
 | --- | --- | --- |
 | 1 | **Server Overview (v0.3.0).** Show server identity, uptime, CPU usage, and memory usage for the saved server. | Verified `info.os`, `metrics.cpu`, and `metrics.memory` on Unraid 7.4.1. Charts, polling, hardware details, and multiple profiles remain future slices. [Server Overview design and verification](designs/funraid-server-overview.md) |
-| 2 | **Shares.** List share names and used or free capacity when reported. | Start with `shares`. Compare membership and capacity with the Shares tab. Verify which user or disk shares are included and how the API distinguishes zero from unavailable. Track file browsing and export settings as separate capabilities. |
+| 2 | **Shares (v0.4.0).** List share names and available space. Defer per-share usage until a reliable source is available. | Verified names and capacity on Unraid 7.4.1. Disk-share rows and Shares permission denial were checked with fixtures. Track file browsing and export settings as separate capabilities. [Shares design and verification](designs/funraid-shares.md) |
 | 3 | **Apps and plugins.** List installed Unraid plugins with their version when reported. Use the existing Docker screen for installed containers. | Compare `plugins` and `installedUnraidPlugins` with the Plugins tab. Research catalog browsing separately before scoping a Community Applications release. [Community Applications](https://docs.unraid.net/community-applications/) |
 | 4 | **Virtual Machines.** List guest names and power states. | Inspect `vms.domains`. Verify running and stopped guests where available and distinguish a disabled or unavailable VM service from an empty inventory. |
 | 5 | **Storage detail.** Extend the Storage screen with pool capacity and drive health where available. Evaluate parity history as its own slice if it needs a separate screen. | Compare `array`, `disks`, and `parityHistory` with Main and the parity history view. Verify which pool and SMART readings are supported and keep array-slot and physical-drive identities distinct. |
