@@ -145,6 +145,22 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
+    func parityHistory(for profile: ServerProfile) async throws -> ParityHistoryReading {
+        let query = "query FunraidParityHistory { parityHistory { date status duration errors } }"
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw ParityHistoryError.permissionRequired
+        default: throw ParityHistoryError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(ParityHistoryResponse.self, from: data) else {
+            throw ParityHistoryError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -320,6 +336,78 @@ struct UnraidClient: Sendable {
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             value = try? container.decode(Value.self)
+        }
+    }
+
+    private static func timestamp(_ string: String) -> Date? {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = formatter.date(from: string) { return date }
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.date(from: string)
+    }
+
+
+    private struct ParityHistoryResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> ParityHistoryReading {
+            let listPath: [Response.PathComponent] = ["parityHistory"]
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            if errors?.contains(where: {
+                ($0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED") && $0.affects(listPath)
+            }) == true {
+                throw ParityHistoryError.permissionRequired
+            }
+            guard acceptData, let records = available(data?.parityHistory, at: listPath) else {
+                throw ParityHistoryError.unavailable
+            }
+            if records.isEmpty, errors?.contains(where: { $0.path?.starts(with: listPath) == true }) == true {
+                throw ParityHistoryError.unavailable
+            }
+
+            var occurrences: [Date: Int] = [:]
+            let dated = records.enumerated().compactMap { index, record -> ParityHistoryRow? in
+                let path = listPath + [.index(index)]
+                guard let record = record.value,
+                      let date = available(record.date?.value, at: path + ["date"]).flatMap(UnraidClient.timestamp) else {
+                    return nil
+                }
+                let occurrence = occurrences[date, default: 0]
+                occurrences[date] = occurrence + 1
+                let status = ParityHistoryRow.Status(apiValue: available(record.status?.value, at: path + ["status"]))
+                let duration = nonnegative(available(record.duration?.value, at: path + ["duration"]))
+                let count = nonnegative(available(record.errors?.value, at: path + ["errors"]))
+                return ParityHistoryRow(id: .init(date: date, occurrence: occurrence), status: status,
+                                        durationSeconds: duration, reportedErrors: count)
+            }
+            let rows = Array(dated.sorted { $0.date > $1.date }.prefix(20))
+            let missingDetails = rows.contains { $0.status == .unknown || $0.durationSeconds == nil || $0.reportedErrors == nil }
+            let isPartial = !rows.isEmpty && (dated.count != records.count || missingDetails)
+            return ParityHistoryReading(rows: rows, datedCount: dated.count, hasReportedRecords: !records.isEmpty,
+                                        isPartial: isPartial, fetchedAt: .now)
+        }
+
+        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
+            Response.Failure.available(value, at: path, errors: errors)
+        }
+
+        private func nonnegative(_ value: Int?) -> Int? {
+            value.flatMap { $0 >= 0 ? $0 : nil }
+        }
+
+        struct Values: Decodable {
+            let parityHistory: [Tolerant<Record>]?
+        }
+
+        struct Record: Decodable {
+            let date: Tolerant<String>?
+            let status: Tolerant<String>?
+            let duration: Tolerant<Int>?
+            let errors: Tolerant<Int>?
         }
     }
 
@@ -630,8 +718,8 @@ struct UnraidClient: Sendable {
                 }
             } ?? false
 
-            let now = available(data?.info?.time, at: ["info", "time"]).flatMap(Self.timestamp)
-            let boot = available(data?.info?.os?.uptime, at: ["info", "os", "uptime"]).flatMap(Self.timestamp)
+            let now = available(data?.info?.time, at: ["info", "time"]).flatMap(UnraidClient.timestamp)
+            let boot = available(data?.info?.os?.uptime, at: ["info", "os", "uptime"]).flatMap(UnraidClient.timestamp)
             let uptime = now.flatMap { now in boot.map { now.timeIntervalSince($0) } }.flatMap { $0 >= 0 ? $0 : nil }
             let cpu = Self.percent(available(data?.metrics?.cpu?.percentTotal, at: ["metrics", "cpu", "percentTotal"]))
             let total = available(data?.metrics?.memory?.total, at: ["metrics", "memory", "total"])
@@ -650,14 +738,6 @@ struct UnraidClient: Sendable {
 
         private func available<Value>(_ scalar: Tolerant<Value>?, at path: [Response.PathComponent]) -> Value? {
             Response.Failure.available(scalar?.value, at: path, errors: errors)
-        }
-
-        private static func timestamp(_ string: String) -> Date? {
-            let formatter = ISO8601DateFormatter()
-            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-            if let date = formatter.date(from: string) { return date }
-            formatter.formatOptions = [.withInternetDateTime]
-            return formatter.date(from: string)
         }
 
         private static func percent(_ value: Double?) -> Double? {
