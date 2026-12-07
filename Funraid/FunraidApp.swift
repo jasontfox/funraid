@@ -42,6 +42,7 @@ final class FunraidState {
     let virtualMachines: FeatureLoad<VirtualMachinesReading>
     let storageDetail: FeatureLoad<StorageDetailReading>
     let parityHistory: FeatureLoad<ParityHistoryReading>
+    let notifications: FeatureLoad<NotificationsReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
@@ -76,7 +77,8 @@ final class FunraidState {
         virtualMachinesReader: (@Sendable (ServerProfile) async throws -> VirtualMachinesReading)? = nil,
         dockerReader: (@Sendable (ServerProfile) async throws -> DockerReading)? = nil,
         storageDetailReader: (@Sendable (ServerProfile) async throws -> StorageDetailReading)? = nil,
-        parityHistoryReader: (@Sendable (ServerProfile) async throws -> ParityHistoryReading)? = nil
+        parityHistoryReader: (@Sendable (ServerProfile) async throws -> ParityHistoryReading)? = nil,
+        notificationsReader: (@Sendable (ServerProfile) async throws -> NotificationsReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
@@ -87,6 +89,7 @@ final class FunraidState {
         virtualMachines = FeatureLoad(read: virtualMachinesReader ?? { try await client.virtualMachines(for: $0) })
         storageDetail = FeatureLoad(read: storageDetailReader ?? { try await client.storageDetail(for: $0) })
         parityHistory = FeatureLoad(read: parityHistoryReader ?? { try await client.parityHistory(for: $0) })
+        notifications = FeatureLoad(read: notificationsReader ?? { try await client.notifications(for: $0) })
     }
 
     func start() async {
@@ -169,6 +172,7 @@ final class FunraidState {
         virtualMachines.reset()
         storageDetail.reset()
         parityHistory.reset()
+        notifications.reset()
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading
