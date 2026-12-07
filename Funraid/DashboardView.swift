@@ -39,6 +39,11 @@ struct DashboardView: View {
                     Label("Network and Services", systemImage: "network")
                 }
                 NavigationLink {
+                    RemoteAccessView(state: state)
+                } label: {
+                    Label("Remote Access", systemImage: "lock.shield")
+                }
+                NavigationLink {
                     PowerView(state: state)
                 } label: {
                     Label("Power", systemImage: "bolt")
