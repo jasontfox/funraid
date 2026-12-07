@@ -43,6 +43,8 @@ final class FunraidState {
     let storageDetail: FeatureLoad<StorageDetailReading>
     let parityHistory: FeatureLoad<ParityHistoryReading>
     let notifications: FeatureLoad<NotificationsReading>
+    let networkInterfaces: FeatureLoad<NetworkServicesReading>
+    let reportedServices: FeatureLoad<NetworkServicesReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
@@ -78,7 +80,9 @@ final class FunraidState {
         dockerReader: (@Sendable (ServerProfile) async throws -> DockerReading)? = nil,
         storageDetailReader: (@Sendable (ServerProfile) async throws -> StorageDetailReading)? = nil,
         parityHistoryReader: (@Sendable (ServerProfile) async throws -> ParityHistoryReading)? = nil,
-        notificationsReader: (@Sendable (ServerProfile) async throws -> NotificationsReading)? = nil
+        notificationsReader: (@Sendable (ServerProfile) async throws -> NotificationsReading)? = nil,
+        networkInterfacesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil,
+        reportedServicesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
@@ -90,6 +94,8 @@ final class FunraidState {
         storageDetail = FeatureLoad(read: storageDetailReader ?? { try await client.storageDetail(for: $0) })
         parityHistory = FeatureLoad(read: parityHistoryReader ?? { try await client.parityHistory(for: $0) })
         notifications = FeatureLoad(read: notificationsReader ?? { try await client.notifications(for: $0) })
+        networkInterfaces = FeatureLoad(read: networkInterfacesReader ?? { try await client.readNetworkInterfaces(for: $0) })
+        reportedServices = FeatureLoad(read: reportedServicesReader ?? { try await client.readReportedServices(for: $0) })
     }
 
     func start() async {
@@ -163,6 +169,18 @@ final class FunraidState {
         await plugins.refresh(for: profile)
     }
 
+    func refreshNetworkAndServices() async {
+        let requestedGeneration = generation
+        async let interfaces: Void = refreshNetworkGroup(networkInterfaces, generation: requestedGeneration)
+        async let services: Void = refreshNetworkGroup(reportedServices, generation: requestedGeneration)
+        _ = await (interfaces, services)
+    }
+
+    private func refreshNetworkGroup(_ load: FeatureLoad<NetworkServicesReading>, generation requestedGeneration: UUID) async {
+        guard generation == requestedGeneration else { return }
+        await load.refresh(for: profile)
+    }
+
     func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
         docker.reset()
@@ -173,6 +191,8 @@ final class FunraidState {
         storageDetail.reset()
         parityHistory.reset()
         notifications.reset()
+        networkInterfaces.reset()
+        reportedServices.reset()
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading

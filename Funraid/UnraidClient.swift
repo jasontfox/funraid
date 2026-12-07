@@ -240,6 +240,21 @@ struct UnraidClient: Sendable {
         return (data, response.statusCode)
     }
 
+    func featureResponse<Envelope: Decodable>(
+        _ type: Envelope.Type, for profile: ServerProfile, query: String, permission: any Error, unavailable: any Error
+    ) async throws -> (envelope: Envelope, acceptsData: Bool) {
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw permission
+        default: throw unavailable
+        }
+        guard let envelope = try? JSONDecoder().decode(type, from: data) else { throw unavailable }
+        return (envelope, status == 200)
+    }
+
     static func request(for profile: ServerProfile) throws -> URLRequest {
         try request(for: profile, query: dashboardQuery)
     }
@@ -300,7 +315,7 @@ struct UnraidClient: Sendable {
         return DashboardReading(name: name, version: version, array: array, parityCheck: parityCheck, fetchedAt: fetchedAt)
     }
 
-    private static func nonEmpty(_ value: String?) -> String? {
+    static func nonEmpty(_ value: String?) -> String? {
         guard let value = value?.trimmingCharacters(in: .whitespacesAndNewlines), !value.isEmpty else {
             return nil
         }
@@ -312,7 +327,7 @@ struct UnraidClient: Sendable {
         case isUpdateAvailable
     }
 
-    private static func rejectedDockerFields(in errors: [Response.Failure]?) -> Set<DockerOptionalField>? {
+    private static func rejectedDockerFields(in errors: [GraphQLFailure]?) -> Set<DockerOptionalField>? {
         guard let errors, !errors.isEmpty else { return nil }
         var rejected: Set<DockerOptionalField> = []
         for error in errors {
@@ -355,7 +370,7 @@ struct UnraidClient: Sendable {
     }
 
     // Decode one value or record without discarding its siblings if its type is unexpected.
-    private struct Tolerant<Value: Decodable>: Decodable {
+    struct Tolerant<Value: Decodable>: Decodable {
         let value: Value?
 
         init(from decoder: any Decoder) throws {
@@ -375,13 +390,13 @@ struct UnraidClient: Sendable {
 
     private struct NotificationsResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> NotificationsReading {
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
                 throw UnraidError.rejectedKey
             }
-            let root: [Response.PathComponent] = ["notifications"]
+            let root: [GraphQLPath] = ["notifications"]
             if errors?.contains(where: {
                 ($0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED")
                     && ($0.affects(root) || $0.path?.starts(with: root) == true)
@@ -427,8 +442,8 @@ struct UnraidClient: Sendable {
             return NotificationsReading(rows: rows, unreadTotal: unread, isPartial: isPartial, fetchedAt: .now)
         }
 
-        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
-            Response.Failure.available(value, at: path, errors: errors)
+        private func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(value, at: path, errors: errors)
         }
 
         struct Values: Decodable {
@@ -460,10 +475,10 @@ struct UnraidClient: Sendable {
 
     private struct ParityHistoryResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> ParityHistoryReading {
-            let listPath: [Response.PathComponent] = ["parityHistory"]
+            let listPath: [GraphQLPath] = ["parityHistory"]
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
                 throw UnraidError.rejectedKey
             }
@@ -501,8 +516,8 @@ struct UnraidClient: Sendable {
                                         isPartial: isPartial, fetchedAt: .now)
         }
 
-        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
-            Response.Failure.available(value, at: path, errors: errors)
+        private func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(value, at: path, errors: errors)
         }
 
         private func nonnegative(_ value: Int?) -> Int? {
@@ -523,7 +538,7 @@ struct UnraidClient: Sendable {
 
     private struct StorageDetailResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> StorageDetailReading {
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
@@ -556,7 +571,7 @@ struct UnraidClient: Sendable {
         ) -> StorageCapacity? {
             guard let summary, let dataRows, !dataRows.isEmpty, dataRows.count == rawCount,
                   dataRows.allSatisfy({ $0.capacity != nil }) else { return nil }
-            let path: [Response.PathComponent] = ["array", "capacity", "kilobytes"]
+            let path: [GraphQLPath] = ["array", "capacity", "kilobytes"]
             let total = decimalKB(available(summary.total?.value, at: path + ["total"]))
             let used = dataRows.allSatisfy { $0.capacity?.usedBytes != nil }
                 ? decimalKB(available(summary.used?.value, at: path + ["used"])) : nil
@@ -568,7 +583,7 @@ struct UnraidClient: Sendable {
         private func devices(
             _ items: [Tolerant<Device>]?, group: String, label: String, partial: inout Bool
         ) -> [StorageDevice]? {
-            let listPath: [Response.PathComponent] = ["array", .field(group)]
+            let listPath: [GraphQLPath] = ["array", .field(group)]
             guard let items = available(items, at: listPath) else {
                 partial = true
                 return nil
@@ -604,8 +619,8 @@ struct UnraidClient: Sendable {
             return result.isEmpty ? nil : result
         }
 
-        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
-            Response.Failure.available(value, at: path, errors: errors)
+        private func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(value, at: path, errors: errors)
         }
 
         private func decimalKB(_ value: String?) -> Int64? {
@@ -646,7 +661,7 @@ struct UnraidClient: Sendable {
 
     private struct VirtualMachinesResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> VirtualMachinesReading {
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
@@ -661,7 +676,7 @@ struct UnraidClient: Sendable {
             }) == true {
                 throw VirtualMachinesReadError.permissionRequired
             }
-            let listPath: [Response.PathComponent] = ["vms", "domains"]
+            let listPath: [GraphQLPath] = ["vms", "domains"]
             guard acceptData, let items = available(data?.vms?.domains, at: listPath) else {
                 throw VirtualMachinesReadError.unavailable
             }
@@ -689,8 +704,8 @@ struct UnraidClient: Sendable {
             return VirtualMachinesReading(rows: rows, isPartial: isPartial, fetchedAt: .now)
         }
 
-        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
-            Response.Failure.available(value, at: path, errors: errors)
+        private func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(value, at: path, errors: errors)
         }
 
         struct Values: Decodable {
@@ -710,13 +725,13 @@ struct UnraidClient: Sendable {
 
     private struct PluginsResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> PluginsReading {
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
                 throw UnraidError.rejectedKey
             }
-            let listPath: [Response.PathComponent] = ["installedUnraidPlugins"]
+            let listPath: [GraphQLPath] = ["installedUnraidPlugins"]
             let failures = (errors ?? []).filter { $0.affects(listPath) || $0.path?.starts(with: listPath) == true }
             if failures.contains(where: { $0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED" }) {
                 throw PluginsReadError.permissionRequired
@@ -748,10 +763,10 @@ struct UnraidClient: Sendable {
 
     private struct SharesResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> SharesReading {
-            let listPath: [Response.PathComponent] = ["shares"]
+            let listPath: [GraphQLPath] = ["shares"]
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
                 throw UnraidError.rejectedKey
             }
@@ -761,7 +776,7 @@ struct UnraidClient: Sendable {
             }
             let needsPermission = !denials.isEmpty
             guard acceptData,
-                  let items = Response.Failure.available(data?.shares, at: listPath, errors: errors) else {
+                  let items = GraphQLFailure.available(data?.shares, at: listPath, errors: errors) else {
                 throw needsPermission ? SharesReadError.permissionRequired : .unavailable
             }
             if items.isEmpty {
@@ -776,7 +791,7 @@ struct UnraidClient: Sendable {
             let rows = items.enumerated().compactMap { index, item -> ShareRow? in
                 let path = listPath + [.index(index)]
                 guard let item = item.value,
-                      let name = Response.Failure.available(item.name?.value, at: path + ["name"], errors: errors),
+                      let name = GraphQLFailure.available(item.name?.value, at: path + ["name"], errors: errors),
                       UnraidClient.nonEmpty(name) != nil else {
                     isPartial = true
                     return nil
@@ -795,8 +810,8 @@ struct UnraidClient: Sendable {
             return SharesReading(rows: sorted, isPartial: isPartial, needsPermission: needsPermission, fetchedAt: .now)
         }
 
-        private func bytes(_ kilobytes: Int64?, at path: [Response.PathComponent]) -> Int64? {
-            guard let kilobytes = Response.Failure.available(kilobytes, at: path, errors: errors),
+        private func bytes(_ kilobytes: Int64?, at path: [GraphQLPath]) -> Int64? {
+            guard let kilobytes = GraphQLFailure.available(kilobytes, at: path, errors: errors),
                   kilobytes > 0 else { return nil }
             let (value, overflow) = kilobytes.multipliedReportingOverflow(by: 1_000)
             return overflow ? nil : value
@@ -814,7 +829,7 @@ struct UnraidClient: Sendable {
 
     private struct ServerOverviewResponse: Decodable {
         let data: Values?
-        let errors: [Response.Failure]?
+        let errors: [GraphQLFailure]?
 
         func reading(acceptData: Bool) throws -> ServerOverviewReading {
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
@@ -846,8 +861,8 @@ struct UnraidClient: Sendable {
             )
         }
 
-        private func available<Value>(_ scalar: Tolerant<Value>?, at path: [Response.PathComponent]) -> Value? {
-            Response.Failure.available(scalar?.value, at: path, errors: errors)
+        private func available<Value>(_ scalar: Tolerant<Value>?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(scalar?.value, at: path, errors: errors)
         }
 
         private static func percent(_ value: Double?) -> Double? {
@@ -885,14 +900,14 @@ struct UnraidClient: Sendable {
 
     private struct Response: Decodable {
         let data: Values?
-        let errors: [Failure]?
+        let errors: [GraphQLFailure]?
 
-        func available<Value>(_ value: Value?, at path: [PathComponent]) -> Value? {
-            Failure.available(value, at: path, errors: errors)
+        func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(value, at: path, errors: errors)
         }
 
         func drives(_ disks: [Disk?]?, field: String, slot: (Int) -> DiskSlot) -> [AttachedDrive]? {
-            let listPath: [PathComponent] = ["array", .field(field)]
+            let listPath: [GraphQLPath] = ["array", .field(field)]
             return available(disks, at: listPath)?.enumerated().map { offset, disk in
                 let path = listPath + [.index(offset)]
                 let index = available(disk?.idx, at: path + ["idx"]).flatMap { $0 >= 0 ? $0 : nil }
@@ -901,7 +916,7 @@ struct UnraidClient: Sendable {
         }
 
         func dockerReading(for serverOrigin: URL) throws -> DockerReading {
-            let listPath: [PathComponent] = ["docker", "containers"]
+            let listPath: [GraphQLPath] = ["docker", "containers"]
             guard let rows = available(data?.docker?.containers, at: listPath) else {
                 throw DockerReadError.unavailable
             }
@@ -987,46 +1002,47 @@ struct UnraidClient: Sendable {
             let status: String?
         }
 
-        struct Failure: Decodable {
-            let path: [PathComponent]?
-            let extensions: Extensions?
-            let message: String?
+    }
 
-            var code: String? { extensions?.code }
+    struct GraphQLFailure: Decodable {
+        let path: [GraphQLPath]?
+        let extensions: Extensions?
+        let message: String?
 
-            var deniesDockerList: Bool {
-                (code == "FORBIDDEN" || code == "UNAUTHORIZED")
-                    && (path == ["docker"] || path == ["docker", "containers"])
-            }
+        var code: String? { extensions?.code }
 
-            func affects(_ location: [PathComponent]) -> Bool {
-                location.starts(with: path ?? [])
-            }
-
-            static func available<Value>(_ value: Value?, at path: [PathComponent], errors: [Failure]?) -> Value? {
-                if errors?.contains(where: { $0.affects(path) }) == true { return nil }
-                return value
-            }
-
-            struct Extensions: Decodable {
-                let code: String?
-            }
+        var deniesDockerList: Bool {
+            (code == "FORBIDDEN" || code == "UNAUTHORIZED")
+                && (path == ["docker"] || path == ["docker", "containers"])
         }
 
-        enum PathComponent: Decodable, Equatable, ExpressibleByStringLiteral {
-            case field(String), index(Int)
+        func affects(_ location: [GraphQLPath]) -> Bool {
+            location.starts(with: path ?? [])
+        }
 
-            init(stringLiteral value: String) {
-                self = .field(value)
-            }
+        static func available<Value>(_ value: Value?, at path: [GraphQLPath], errors: [GraphQLFailure]?) -> Value? {
+            if errors?.contains(where: { $0.affects(path) }) == true { return nil }
+            return value
+        }
 
-            init(from decoder: any Decoder) throws {
-                let value = try decoder.singleValueContainer()
-                if let field = try? value.decode(String.self) {
-                    self = .field(field)
-                } else {
-                    self = .index(try value.decode(Int.self))
-                }
+        struct Extensions: Decodable {
+            let code: String?
+        }
+    }
+
+    enum GraphQLPath: Decodable, Equatable, ExpressibleByStringLiteral {
+        case field(String), index(Int)
+
+        init(stringLiteral value: String) {
+            self = .field(value)
+        }
+
+        init(from decoder: any Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            if let field = try? value.decode(String.self) {
+                self = .field(field)
+            } else {
+                self = .index(try value.decode(Int.self))
             }
         }
     }

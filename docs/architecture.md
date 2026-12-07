@@ -20,6 +20,8 @@ Use this guide as the starting point for each feature design. Link to the shared
 - Explain the missing read permission and link to Connection Settings. The administrator can create a replacement key in Unraid with the new permission and the permissions they already use. A feature with broader requirements should continue to use this same saved key.
 - Pass the HTTP status and response body from the shared request to each operation's parser. HTTP 200 can include a denied field, a missing result, or partial data. Map authorization errors to the affected feature using their paths. Treat an explicit empty list as a valid result. Treat a missing list as unavailable.
 
+Use an `UnraidClient` extension for a feature’s GraphQL operations and response types when that keeps the feature easier to find. Use the shared `featureResponse` helper for decoding and HTTP status handling, then classify GraphQL failures in the feature. [Network and Services implementation plan](designs/funraid-network-services.md#detailed-implementation-plan)
+
 ## Readings, refresh, and compatibility
 
 - Keep API response types and display models separate from SwiftUI. Use server-provided IDs for list identity and map unavailable fields to readable labels or placeholders. Retain usable data when GraphQL errors affect other fields.
