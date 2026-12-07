@@ -241,7 +241,8 @@ struct UnraidClient: Sendable {
     }
 
     func featureResponse<Envelope: Decodable>(
-        _ type: Envelope.Type, for profile: ServerProfile, query: String, permission: any Error, unavailable: any Error
+        _ type: Envelope.Type, for profile: ServerProfile, query: String, permission: any Error, unavailable: any Error,
+        maxResponseBytes: Int? = nil
     ) async throws -> (envelope: Envelope, acceptsData: Bool) {
         let (data, status) = try await execute(Self.request(for: profile, query: query))
         switch status {
@@ -251,6 +252,7 @@ struct UnraidClient: Sendable {
         case 403: throw permission
         default: throw unavailable
         }
+        if let maxResponseBytes, data.count > maxResponseBytes { throw unavailable }
         guard let envelope = try? JSONDecoder().decode(type, from: data) else { throw unavailable }
         return (envelope, status == 200)
     }
