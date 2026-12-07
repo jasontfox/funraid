@@ -48,6 +48,11 @@ struct DashboardView: View {
                 } label: {
                     Label("System Log", systemImage: "doc.plaintext")
                 }
+                NavigationLink {
+                    ServerSettingsView(state: state)
+                } label: {
+                    Label("Server Settings", systemImage: "gearshape")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
