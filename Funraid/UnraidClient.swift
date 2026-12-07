@@ -89,6 +89,22 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
+    func installedPlugins(for profile: ServerProfile) async throws -> PluginsReading {
+        let query = "query FunraidInstalledPlugins { installedUnraidPlugins }"
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw PluginsReadError.permissionRequired
+        default: throw PluginsReadError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(PluginsResponse.self, from: data) else {
+            throw PluginsReadError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -264,6 +280,44 @@ struct UnraidClient: Sendable {
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             value = try? container.decode(Value.self)
+        }
+    }
+
+    private struct PluginsResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> PluginsReading {
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            let listPath: [Response.PathComponent] = ["installedUnraidPlugins"]
+            let failures = (errors ?? []).filter { $0.affects(listPath) || $0.path?.starts(with: listPath) == true }
+            if failures.contains(where: { $0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED" }) {
+                throw PluginsReadError.permissionRequired
+            }
+            guard acceptData, failures.isEmpty, let filenames = data?.installedUnraidPlugins else {
+                throw PluginsReadError.unavailable
+            }
+
+            var ids: Set<String> = []
+            var isPartial = false
+            let rows = filenames.compactMap { filename -> PluginManifest? in
+                guard let filename = filename.value, let plugin = PluginManifest(filename: filename) else {
+                    isPartial = true
+                    return nil
+                }
+                return ids.insert(plugin.id).inserted ? plugin : nil
+            }.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
+            guard filenames.isEmpty || !rows.isEmpty else { throw PluginsReadError.unavailable }
+            return PluginsReading(rows: rows, isPartial: isPartial, fetchedAt: .now)
+        }
+
+        struct Values: Decodable {
+            let installedUnraidPlugins: [Tolerant<String>]?
         }
     }
 

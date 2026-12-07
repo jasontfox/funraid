@@ -16,6 +16,8 @@ If Docker reports a permission error, create a replacement key in Unraid under *
 
 Open **Shares** to see share names and the available space reported by Unraid. Shares backed by the same storage can show the same free space. Pull to refresh the list. To resolve a Shares permission error, save a replacement key in **Connection Settings** with Shares read access (`SHARE:READ_ANY`) and your existing permissions.
 
+Open **Plugins** to see installed Unraid OS plugin names from their manifest files. The screen uses the saved key and requires Configuration read access (`CONFIG:READ_ANY`).
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture
