@@ -82,6 +82,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Plugins", systemImage: "puzzlepiece")
                 }
+                NavigationLink {
+                    VirtualMachinesView(state: state)
+                } label: {
+                    Label("Virtual Machines", systemImage: "desktopcomputer")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
