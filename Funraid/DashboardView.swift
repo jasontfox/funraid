@@ -43,6 +43,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Power", systemImage: "bolt")
                 }
+                NavigationLink {
+                    SystemLogView(state: state)
+                } label: {
+                    Label("System Log", systemImage: "doc.plaintext")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
