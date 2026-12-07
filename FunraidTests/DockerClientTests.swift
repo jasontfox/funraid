@@ -8,6 +8,37 @@ import XCTest
 final class DockerClientTests: XCTestCase {
     private let profile = try! ServerProfile(address: "https://tower.example:8443", apiKey: "test-key")
 
+    func testDetailLoadRetainsStaleReadingAndResetsIconsWithProfile() async throws {
+        let old = DockerReading(containers: [], isPartial: false, fetchedAt: .distantPast)
+        let new = DockerReading(containers: [], isPartial: false, fetchedAt: .now)
+        let replacement = try ServerProfile(address: profile.origin.absoluteString, apiKey: "replacement-key")
+        let fixture = HeldRefresh(original: old, replacement: new, replacementKey: replacement.apiKey)
+        let state = FunraidState(dockerReader: { try await fixture.read($0) })
+        state.setProfile(profile, reading: nil)
+        await state.refreshDocker()
+        await state.refreshDocker()
+        XCTAssertEqual(state.dockerReading, old)
+        XCTAssertEqual(state.dockerError as? UnraidError, .timedOut)
+
+        let icon = try XCTUnwrap(UIGraphicsImageRenderer(size: CGSize(width: 1, height: 1)).image { context in
+            context.cgContext.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+        }.cgImage)
+        let iconURL = try XCTUnwrap(URL(string: "https://tower.example/icon.png")) as NSURL
+        state.dockerIcons.cache.setObject(icon, forKey: iconURL)
+
+        let oldLoad = Task { await state.refreshDocker() }
+        await fixture.waitForHeldRefresh()
+        state.setProfile(replacement, reading: nil)
+        XCTAssertNil(state.dockerReading)
+        XCTAssertNil(state.dockerError)
+        XCTAssertNil(state.dockerIcons.cache.object(forKey: iconURL))
+        await state.refreshDocker()
+        await fixture.release()
+        await oldLoad.value
+        XCTAssertEqual(state.dockerReading, new)
+        XCTAssertFalse(state.isLoadingDocker)
+    }
+
     func testMapsEveryContainerAndSharesTheSavedProfileWithStorage() async throws {
         let client = client(with: [
             .init(200, #"{"data":{"vars":{"name":"Tower","version":"7.4.0"}}}"#),

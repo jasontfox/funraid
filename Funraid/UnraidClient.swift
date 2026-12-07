@@ -105,6 +105,22 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
+    func virtualMachines(for profile: ServerProfile) async throws -> VirtualMachinesReading {
+        let query = "query FunraidVirtualMachines { vms { domains { id name state } } }"
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw VirtualMachinesReadError.permissionRequired
+        default: throw VirtualMachinesReadError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(VirtualMachinesResponse.self, from: data) else {
+            throw VirtualMachinesReadError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -280,6 +296,70 @@ struct UnraidClient: Sendable {
         init(from decoder: any Decoder) throws {
             let container = try decoder.singleValueContainer()
             value = try? container.decode(Value.self)
+        }
+    }
+
+    private struct VirtualMachinesResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> VirtualMachinesReading {
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            if errors?.contains(where: { failure in
+                guard failure.code == "FORBIDDEN" || failure.code == "UNAUTHORIZED" else { return false }
+                switch failure.path?.first {
+                case nil, .field("vms"): return true
+                default: return false
+                }
+            }) == true {
+                throw VirtualMachinesReadError.permissionRequired
+            }
+            let listPath: [Response.PathComponent] = ["vms", "domains"]
+            guard acceptData, let items = available(data?.vms?.domains, at: listPath) else {
+                throw VirtualMachinesReadError.unavailable
+            }
+            var isPartial = errors?.contains { $0.path?.starts(with: listPath) == true } ?? false
+            if items.isEmpty, isPartial { throw VirtualMachinesReadError.unavailable }
+
+            var ids: Set<String> = []
+            let rows = items.enumerated().compactMap { index, item -> VirtualMachine? in
+                let path = listPath + [.index(index)]
+                guard let item = item.value, let id = available(item.id?.value, at: path + ["id"]),
+                      UnraidClient.nonEmpty(id) != nil, ids.insert(id).inserted else {
+                    isPartial = true
+                    return nil
+                }
+                let name = UnraidClient.nonEmpty(available(item.name?.value, at: path + ["name"]))
+                let apiState = available(item.state?.value, at: path + ["state"])
+                let state = VirtualMachine.PowerState(apiValue: apiState)
+                if name == nil || (state == .unknown && apiState != "NOSTATE") { isPartial = true }
+                return VirtualMachine(id: id, name: name ?? "Unnamed VM", state: state)
+            }.sorted {
+                let order = $0.name.localizedStandardCompare($1.name)
+                return order == .orderedSame ? $0.id < $1.id : order == .orderedAscending
+            }
+            guard items.isEmpty || !rows.isEmpty else { throw VirtualMachinesReadError.unavailable }
+            return VirtualMachinesReading(rows: rows, isPartial: isPartial, fetchedAt: .now)
+        }
+
+        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
+            Response.Failure.available(value, at: path, errors: errors)
+        }
+
+        struct Values: Decodable {
+            let vms: Group?
+        }
+
+        struct Group: Decodable {
+            let domains: [Tolerant<Row>]?
+        }
+
+        struct Row: Decodable {
+            let id: Tolerant<String>?
+            let name: Tolerant<String>?
+            let state: Tolerant<String>?
         }
     }
 
