@@ -137,7 +137,7 @@ final class ServerOverviewTests: XCTestCase {
         )
         let replacement = try ServerProfile(address: profile.origin.absoluteString, apiKey: "replacement-key")
         let fixture = HeldRefresh(original: old, replacement: new, replacementKey: replacement.apiKey)
-        let state = FunraidState { try await fixture.read($0) }
+        let state = FunraidState(overviewReader: { try await fixture.read($0) })
         state.setProfile(profile, reading: nil)
         await state.refreshServerOverview()
         XCTAssertEqual(state.overviewReading, old)
@@ -179,21 +179,21 @@ final class ServerOverviewTests: XCTestCase {
     }
 }
 
-private actor HeldRefresh {
-    let original: ServerOverviewReading
-    let replacement: ServerOverviewReading
+actor HeldRefresh<Reading: Sendable> {
+    let original: Reading
+    let replacement: Reading
     let replacementKey: String
     private var originalRequests = 0
-    private var response: CheckedContinuation<ServerOverviewReading, Never>?
+    private var response: CheckedContinuation<Reading, Never>?
     private var waiter: CheckedContinuation<Void, Never>?
 
-    init(original: ServerOverviewReading, replacement: ServerOverviewReading, replacementKey: String) {
+    init(original: Reading, replacement: Reading, replacementKey: String) {
         self.original = original
         self.replacement = replacement
         self.replacementKey = replacementKey
     }
 
-    func read(_ profile: ServerProfile) async throws -> ServerOverviewReading {
+    func read(_ profile: ServerProfile) async throws -> Reading {
         if profile.apiKey == replacementKey { return replacement }
         originalRequests += 1
         switch originalRequests {
