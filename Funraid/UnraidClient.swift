@@ -161,6 +161,31 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
+    func notifications(for profile: ServerProfile) async throws -> NotificationsReading {
+        let query = """
+            query FunraidNotifications {
+              notifications {
+                overview { unread { total } }
+                list(filter: { type: UNREAD, offset: 0, limit: 20 }) {
+                  id title subject description importance timestamp
+                }
+              }
+            }
+            """
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw NotificationsReadError.permissionRequired
+        default: throw NotificationsReadError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(NotificationsResponse.self, from: data) else {
+            throw NotificationsReadError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -347,6 +372,91 @@ struct UnraidClient: Sendable {
         return formatter.date(from: string)
     }
 
+
+    private struct NotificationsResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> NotificationsReading {
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            let root: [Response.PathComponent] = ["notifications"]
+            if errors?.contains(where: {
+                ($0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED")
+                    && ($0.affects(root) || $0.path?.starts(with: root) == true)
+            }) == true {
+                throw NotificationsReadError.permissionRequired
+            }
+            let listPath = root + ["list"]
+            guard acceptData, let node = data?.notifications,
+                  let entries = available(node.list?.value, at: listPath) else {
+                throw NotificationsReadError.unavailable
+            }
+            var isPartial = errors?.contains { $0.path?.starts(with: listPath) == true } ?? false
+            if entries.isEmpty, isPartial { throw NotificationsReadError.unavailable }
+            var ids: Set<String> = []
+            let sorted = entries.enumerated().compactMap { index, entry -> ServerNotification? in
+                let path = listPath + [.index(index)]
+                guard let entry = entry.value, let id = available(entry.id?.value, at: path + ["id"]),
+                      UnraidClient.nonEmpty(id) != nil, ids.insert(id).inserted else {
+                    isPartial = true
+                    return nil
+                }
+                let heading = UnraidClient.nonEmpty(available(entry.subject?.value, at: path + ["subject"]))
+                    ?? UnraidClient.nonEmpty(available(entry.title?.value, at: path + ["title"]))
+                let description = available(entry.description?.value, at: path + ["description"])
+                let body = UnraidClient.nonEmpty(description).flatMap { $0 == heading ? nil : $0 }
+                let date = available(entry.timestamp?.value, at: path + ["timestamp"]).flatMap(UnraidClient.timestamp)
+                let severity = ServerNotification.Severity(apiValue: available(entry.importance?.value, at: path + ["importance"]))
+                if heading == nil || description == nil || date == nil || severity == .unknown { isPartial = true }
+                return ServerNotification(id: id, heading: heading ?? "Notification", body: body, date: date, severity: severity)
+            }.sorted { left, right in
+                switch (left.date, right.date) {
+                case let (left?, right?): return left > right
+                case (.some, .none): return true
+                default: return false
+                }
+            }
+            guard entries.isEmpty || !sorted.isEmpty else { throw NotificationsReadError.unavailable }
+            let rows = Array(sorted.prefix(20))
+            let total = available(node.overview?.value?.unread?.value?.total?.value, at: root + ["overview", "unread", "total"])
+            let unread = total.flatMap { value in
+                value >= rows.count && (!rows.isEmpty || value == 0) ? value : nil
+            }
+            return NotificationsReading(rows: rows, unreadTotal: unread, isPartial: isPartial, fetchedAt: .now)
+        }
+
+        private func available<Value>(_ value: Value?, at path: [Response.PathComponent]) -> Value? {
+            Response.Failure.available(value, at: path, errors: errors)
+        }
+
+        struct Values: Decodable {
+            let notifications: Node?
+        }
+
+        struct Node: Decodable {
+            let overview: Tolerant<Overview>?
+            let list: Tolerant<[Tolerant<Entry>]>?
+        }
+
+        struct Overview: Decodable {
+            let unread: Tolerant<Unread>?
+
+            struct Unread: Decodable {
+                let total: Tolerant<Int>?
+            }
+        }
+
+        struct Entry: Decodable {
+            let id: Tolerant<String>?
+            let title: Tolerant<String>?
+            let subject: Tolerant<String>?
+            let description: Tolerant<String>?
+            let importance: Tolerant<String>?
+            let timestamp: Tolerant<String>?
+        }
+    }
 
     private struct ParityHistoryResponse: Decodable {
         let data: Values?
