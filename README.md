@@ -30,6 +30,8 @@ Open **Power** to see reported UPS status, charge and estimated runtime. It uses
 
 Open **System Log** for the latest 25 lines of the current syslog. The screen uses Logs read access (`LOGS:READ_ANY`) and skips files over 8 MiB because Unraid scans the file to return the excerpt.
 
+Open **Boot Devices** under **Storage** for reported USB flash or internal boot devices, slot status, filesystem and per-device filesystem space. The screen uses Array read access (`ARRAY:READ_ANY`).
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture

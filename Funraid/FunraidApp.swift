@@ -47,6 +47,7 @@ final class FunraidState {
     let reportedServices: FeatureLoad<NetworkServicesReading>
     let power: FeatureLoad<PowerReading>
     let systemLog: FeatureLoad<SystemLogReading>
+    let bootDevices: FeatureLoad<BootDevicesReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
@@ -86,7 +87,8 @@ final class FunraidState {
         networkInterfacesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil,
         reportedServicesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil,
         powerReader: (@Sendable (ServerProfile) async throws -> PowerReading)? = nil,
-        systemLogReader: (@Sendable (ServerProfile) async throws -> SystemLogReading)? = nil
+        systemLogReader: (@Sendable (ServerProfile) async throws -> SystemLogReading)? = nil,
+        bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
@@ -102,6 +104,7 @@ final class FunraidState {
         reportedServices = FeatureLoad(read: reportedServicesReader ?? { try await client.readReportedServices(for: $0) })
         power = FeatureLoad(read: powerReader ?? { try await client.fetchPower(for: $0) })
         systemLog = FeatureLoad(read: systemLogReader ?? { try await client.fetchSystemLog(for: $0) })
+        bootDevices = FeatureLoad(read: bootDevicesReader ?? { try await client.fetchBootDevices(for: $0) })
     }
 
     func start() async {
@@ -201,6 +204,7 @@ final class FunraidState {
         reportedServices.reset()
         power.reset()
         systemLog.reset()
+        bootDevices.reset()
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading

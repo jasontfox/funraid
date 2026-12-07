@@ -1,0 +1,7 @@
+# Boot Devices concepts brief
+
+Show which boot devices Unraid reports, their slot state, filesystem and available space. The WebGUI puts the boot device under Main. The v4.37.11 array resolver reads cached emhttp data. It lists internal boot members when present and otherwise includes the flash device mounted at `/boot`. It never requires a SMART query for this selection. The slot parser converts filesystem KiB to decimal KB before GraphQL.
+
+On Unraid 7.4.1 both saved keys returned one `FLASH` device with `DISK_OK`, `vfat`, positive filesystem size and free space below that size. The separately probed `array.boot` returned the same type and status. Live boot index 30 differs from the schema’s generic description for Flash. Use the index only for row identity and display order. Use fixtures for multiple internal boot devices, empty data and denial.
+
+[Boot device in the WebGUI](https://docs.unraid.net/unraid-os/system-administration/maintain-and-update/changing-the-flash-device/) · [Internal boot](https://docs.unraid.net/unraid-os/getting-started/set-up-unraid/internal-boot-faq/) · [Tagged array mapping](https://github.com/unraid/api/blob/v4.37.11/api/src/core/modules/array/get-array-data.ts) · [Tagged array resolver](https://github.com/unraid/api/blob/v4.37.11/api/src/unraid-api/graph/resolvers/array/array.resolver.ts) · [Tagged slot parser](https://github.com/unraid/api/blob/v4.37.11/api/src/store/state-parsers/slots.ts)
