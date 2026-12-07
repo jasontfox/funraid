@@ -52,6 +52,27 @@ struct UnraidClient: Sendable {
         return try Self.reading(from: data, statusCode: status)
     }
 
+    func serverOverview(for profile: ServerProfile) async throws -> ServerOverviewReading {
+        let query = """
+            query FunraidServerOverview {
+              info { time os { uptime } }
+              metrics { cpu { percentTotal } memory { total percentTotal } }
+            }
+            """
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        switch status {
+        case 200, 400: break
+        case 300..<400: throw UnraidError.redirected
+        case 401: throw UnraidError.rejectedKey
+        case 403: throw ServerOverviewError.permissionRequired
+        default: throw ServerOverviewError.unavailable
+        }
+        guard let response = try? JSONDecoder().decode(ServerOverviewResponse.self, from: data) else {
+            throw ServerOverviewError.unavailable
+        }
+        return try response.reading(acceptData: status == 200)
+    }
+
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
         var result = try await dockerResponse(for: profile, omitting: [])
         if let rejectedFields = Self.rejectedDockerFields(in: result.response.errors) {
@@ -220,13 +241,101 @@ struct UnraidClient: Sendable {
         let query: String
     }
 
+    private struct ServerOverviewResponse: Decodable {
+        let data: Values?
+        let errors: [Response.Failure]?
+
+        func reading(acceptData: Bool) throws -> ServerOverviewReading {
+            if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+                throw UnraidError.rejectedKey
+            }
+            let needsPermission = errors?.contains { failure in
+                guard failure.code == "FORBIDDEN" || failure.code == "UNAUTHORIZED" else { return false }
+                switch failure.path?.first {
+                case nil, .field("info"), .field("metrics"): return true
+                default: return false
+                }
+            } ?? false
+
+            let now = available(data?.info?.time, at: ["info", "time"]).flatMap(Self.timestamp)
+            let boot = available(data?.info?.os?.uptime, at: ["info", "os", "uptime"]).flatMap(Self.timestamp)
+            let uptime = now.flatMap { now in boot.map { now.timeIntervalSince($0) } }.flatMap { $0 >= 0 ? $0 : nil }
+            let cpu = Self.percent(available(data?.metrics?.cpu?.percentTotal, at: ["metrics", "cpu", "percentTotal"]))
+            let total = available(data?.metrics?.memory?.total, at: ["metrics", "memory", "total"])
+            let memory = (total ?? 0) > 0
+                ? Self.percent(available(data?.metrics?.memory?.percentTotal, at: ["metrics", "memory", "percentTotal"]))
+                : nil
+
+            guard acceptData, uptime != nil || cpu != nil || memory != nil else {
+                throw needsPermission ? ServerOverviewError.permissionRequired : .unavailable
+            }
+            return ServerOverviewReading(
+                uptimeSeconds: uptime, cpuPercent: cpu, memoryPercent: memory,
+                needsPermission: needsPermission, fetchedAt: .now
+            )
+        }
+
+        private func available<Value>(_ scalar: Scalar<Value>?, at path: [Response.PathComponent]) -> Value? {
+            Response.Failure.available(scalar?.value, at: path, errors: errors)
+        }
+
+        private static func timestamp(_ string: String) -> Date? {
+            let formatter = ISO8601DateFormatter()
+            formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            if let date = formatter.date(from: string) { return date }
+            formatter.formatOptions = [.withInternetDateTime]
+            return formatter.date(from: string)
+        }
+
+        private static func percent(_ value: Double?) -> Double? {
+            value.flatMap { (0...100).contains($0) ? $0 : nil }
+        }
+
+        // A malformed scalar should leave the rest of the snapshot readable.
+        struct Scalar<Value: Decodable>: Decodable {
+            let value: Value?
+
+            init(from decoder: any Decoder) throws {
+                let container = try decoder.singleValueContainer()
+                value = try? container.decode(Value.self)
+            }
+        }
+
+        struct Values: Decodable {
+            let info: Info?
+            let metrics: Metrics?
+        }
+
+        struct Info: Decodable {
+            let time: Scalar<String>?
+            let os: OS?
+
+            struct OS: Decodable {
+                let uptime: Scalar<String>?
+            }
+        }
+
+        struct Metrics: Decodable {
+            let cpu: CPU?
+            let memory: Memory?
+
+            struct CPU: Decodable {
+                let percentTotal: Scalar<Double>?
+            }
+
+            struct Memory: Decodable {
+                let total: Scalar<Int64>?
+                let percentTotal: Scalar<Double>?
+            }
+        }
+    }
+
     private struct Response: Decodable {
         let data: Values?
         let errors: [Failure]?
 
         func available<Value>(_ value: Value?, at path: [PathComponent]) -> Value? {
-            if errors?.contains(where: { $0.affects(path) }) == true { return nil }
-            return value
+            Failure.available(value, at: path, errors: errors)
         }
 
         func drives(_ disks: [Disk?]?, field: String, slot: (Int) -> DiskSlot) -> [AttachedDrive]? {
@@ -339,6 +448,11 @@ struct UnraidClient: Sendable {
 
             func affects(_ location: [PathComponent]) -> Bool {
                 location.starts(with: path ?? [])
+            }
+
+            static func available<Value>(_ value: Value?, at path: [PathComponent], errors: [Failure]?) -> Value? {
+                if errors?.contains(where: { $0.affects(path) }) == true { return nil }
+                return value
             }
 
             struct Extensions: Decodable {

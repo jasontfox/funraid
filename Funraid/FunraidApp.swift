@@ -34,11 +34,13 @@ struct FunraidApp: App {
 @MainActor
 final class FunraidState {
     private let store = ServerProfileStore()
-    private let client = UnraidClient()
+    private let client: UnraidClient
+    private let overviewReader: @Sendable (ServerProfile) async throws -> ServerOverviewReading
     let dockerIcons = DockerIconLoader()
     private var started = false
     private(set) var generation = UUID()
     private var dockerLoad: Task<Void, Never>?
+    private var overviewLoad: Task<Void, Never>?
 
     private(set) var profile: ServerProfile?
     private(set) var reading: DashboardReading?
@@ -49,6 +51,15 @@ final class FunraidState {
     private(set) var dockerReading: DockerReading?
     private(set) var dockerError: (any Error)?
     var isLoadingDocker: Bool { dockerLoad != nil }
+    private(set) var overviewReading: ServerOverviewReading?
+    private(set) var overviewError: (any Error)?
+    var isLoadingOverview: Bool { overviewLoad != nil }
+
+    init(overviewReader: (@Sendable (ServerProfile) async throws -> ServerOverviewReading)? = nil) {
+        let client = UnraidClient()
+        self.client = client
+        self.overviewReader = overviewReader ?? { try await client.serverOverview(for: $0) }
+    }
 
     func start() async {
         guard !started else { return }
@@ -133,13 +144,44 @@ final class FunraidState {
         await load.value
     }
 
-    private func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
+    func refreshServerOverview() async {
+        if let overviewLoad {
+            await overviewLoad.value
+            return
+        }
+        guard let profile, !Task.isCancelled else { return }
+        let requestedGeneration = generation
+        let load = Task {
+            defer {
+                if generation == requestedGeneration { overviewLoad = nil }
+            }
+            do {
+                let fresh = try await overviewReader(profile)
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                overviewReading = fresh
+                overviewError = nil
+            } catch is CancellationError {
+                return
+            } catch {
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                overviewError = error
+            }
+        }
+        overviewLoad = load
+        await load.value
+    }
+
+    func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
         dockerLoad?.cancel()
         dockerLoad = nil
         dockerReading = nil
         dockerError = nil
         dockerIcons.reset()
+        overviewLoad?.cancel()
+        overviewLoad = nil
+        overviewReading = nil
+        overviewError = nil
         self.profile = profile
         self.reading = reading
         refreshError = nil
