@@ -22,6 +22,8 @@ Open **Plugins** to see installed Unraid OS plugin names from their manifest fil
 
 Open **Virtual Machines** to see each guest’s name and current power state. The screen requires Virtual Machines read access (`VMS:READ_ANY`). It reports when the inventory is unavailable, such as when Unraid’s VM Manager cannot provide a list.
 
+Open **Notifications** to read the first page of unread Unraid notices, warnings, and alerts. It uses Notifications read access (`NOTIFICATIONS:READ_ANY`) and leaves entries unread.
+
 Run the tests from **Product → Test** in Xcode.
 
 ## Architecture

@@ -28,6 +28,11 @@ struct DashboardView: View {
                 } label: {
                     Label("Server Overview", systemImage: "server.rack")
                 }
+                NavigationLink {
+                    NotificationsView(state: state)
+                } label: {
+                    Label("Notifications", systemImage: "bell")
+                }
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
