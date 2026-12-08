@@ -21,6 +21,10 @@ struct FunraidApp: App {
                     }
                 }
                 .navigationTitle("Funraid")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .principal) { FunraidTitle() }
+                }
                 .toolbarBackground(Color.mochaBase, for: .navigationBar)
             }
             .tint(Color.mochaAccent)

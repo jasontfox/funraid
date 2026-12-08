@@ -1,0 +1,80 @@
+import SwiftUI
+
+struct FunraidTitle: View {
+    var body: some View {
+        HStack(spacing: 6) {
+            Image(decorative: "FunraidMark")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 32, height: 32)
+                .clipShape(.rect(cornerRadius: 8))
+
+            Text("Funraid")
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
+        }
+        .foregroundStyle(Color.mochaText)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+struct FunraidFooter: View {
+    private static let repository = URL(string: "https://github.com/jasontfox/funraid")!
+    private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
+    private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                if let version {
+                    versionLabel(version).fixedSize(horizontal: true, vertical: false)
+                    Text("·").accessibilityHidden(true)
+                }
+                repositoryLink.fixedSize(horizontal: true, vertical: false)
+            }
+
+            VStack(spacing: 0) {
+                if let version {
+                    versionLabel(version)
+                }
+                repositoryLink
+            }
+        }
+        .font(.footnote)
+        .foregroundStyle(Color.mochaText.opacity(0.75))
+        .frame(maxWidth: .infinity)
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private var repositoryLink: some View {
+        Link(destination: Self.repository) {
+            HStack(spacing: 4) {
+                Text("GitHub")
+                    .fontWeight(.semibold)
+                Image(systemName: "arrow.up.right")
+                    .font(.caption2.weight(.semibold))
+                    .accessibilityHidden(true)
+            }
+            .foregroundStyle(Color.mochaAccent)
+            .padding(.horizontal, 6)
+            .frame(minHeight: 44)
+            .contentShape(.rect)
+        }
+        .accessibilityLabel("Funraid on GitHub")
+    }
+
+    private func versionLabel(_ version: String) -> some View {
+        Group {
+            if let build {
+                Text("Version \(version) (\(build))")
+            } else {
+                Text("Version \(version)")
+            }
+        }
+        .monospacedDigit()
+        .multilineTextAlignment(.center)
+    }
+}

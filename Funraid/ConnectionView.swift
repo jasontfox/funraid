@@ -62,6 +62,8 @@ struct ConnectionView: View {
                 }
             }
             .listRowBackground(Color.mochaSurface)
+
+            if !editing { FunraidFooter() }
         }
         .scrollContentBackground(.hidden)
         .background(Color.mochaBase)
