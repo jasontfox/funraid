@@ -240,4 +240,6 @@ extension Color {
     static let mochaText = Color("MochaText")
     static let mochaAccent = Color("MochaAccent")
     static let mochaWarning = Color("MochaWarning")
+    static let mochaGreen = Color("MochaGreen")
+    static let mochaRed = Color("MochaRed")
 }

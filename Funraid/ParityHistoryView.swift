@@ -71,14 +71,14 @@ struct ParityHistoryView: View {
                 .font(.headline)
             Text(row.status.rawValue)
                 .foregroundStyle(row.status == .failed ? Color.mochaWarning : Color.mochaText)
-            LabeledContent("Duration") {
+            LabeledValueRow("Duration") {
                 if let seconds = row.durationSeconds {
                     Text(Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes, .seconds])))
                 } else {
                     Text("Unavailable")
                 }
             }
-            LabeledContent("Reported errors") {
+            LabeledValueRow("Reported errors") {
                 if let count = row.reportedErrors {
                     Text(count.formatted())
                         .foregroundStyle(count > 0 ? Color.mochaWarning : Color.mochaText)

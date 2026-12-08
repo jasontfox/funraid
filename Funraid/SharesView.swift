@@ -2,7 +2,6 @@ import SwiftUI
 
 struct SharesView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     var body: some View {
@@ -72,17 +71,8 @@ struct SharesView: View {
         let bytes = row.freeBytes?.formatted(.byteCount(style: .decimal, spellsOutZero: false))
         return VStack(alignment: .leading, spacing: 5) {
             Text(row.name).font(.headline)
-            if dynamicTypeSize.isAccessibilitySize {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Available space")
-                    capacity(bytes)
-                }
-                .accessibilityElement(children: .combine)
-            } else {
-                LabeledContent("Available space") {
-                    capacity(bytes)
-                }
-                .font(.subheadline)
+            LabeledValueRow("Available space") {
+                capacity(bytes)
             }
         }
         .fixedSize(horizontal: false, vertical: true)
