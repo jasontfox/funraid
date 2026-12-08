@@ -138,6 +138,8 @@ struct DashboardView: View {
             }
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
+
+            FunraidFooter()
         }
         .scrollContentBackground(.hidden)
         .background(Color.mochaBase)
