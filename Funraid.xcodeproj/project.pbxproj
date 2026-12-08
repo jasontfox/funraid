@@ -21,6 +21,7 @@
 		A1000000000000000000000D /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* DockerView.swift */; };
 		A1000000000000000000000E /* ServerOverviewReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* ServerOverviewReading.swift */; };
 		A10000000000000000000011 /* SharesReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* SharesReading.swift */; };
+		A1000000000000000000003E /* FunraidBranding.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000041 /* FunraidBranding.swift */; };
 		A1000000000000000000003D /* DiskStatusText.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000040 /* DiskStatusText.swift */; };
 		A1000000000000000000003C /* LabeledValueRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003F /* LabeledValueRow.swift */; };
 		A1000000000000000000003A /* RemoteAccessView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000003D /* RemoteAccessView.swift */; };
@@ -98,6 +99,7 @@
 		A20000000000000000000010 /* DockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerView.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* ServerOverviewReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* SharesReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesReading.swift; sourceTree = "<group>"; };
+		A20000000000000000000041 /* FunraidBranding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FunraidBranding.swift; sourceTree = "<group>"; };
 		A20000000000000000000040 /* DiskStatusText.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskStatusText.swift; sourceTree = "<group>"; };
 		A2000000000000000000003F /* LabeledValueRow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LabeledValueRow.swift; sourceTree = "<group>"; };
 		A2000000000000000000003D /* RemoteAccessView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteAccessView.swift; sourceTree = "<group>"; };
@@ -172,6 +174,7 @@
 				A20000000000000000000010 /* DockerView.swift */,
 				A20000000000000000000011 /* ServerOverviewReading.swift */,
 				A20000000000000000000014 /* SharesReading.swift */,
+				A20000000000000000000041 /* FunraidBranding.swift */,
 				A20000000000000000000040 /* DiskStatusText.swift */,
 				A2000000000000000000003F /* LabeledValueRow.swift */,
 				A2000000000000000000003D /* RemoteAccessView.swift */,
@@ -328,6 +331,7 @@
 				A1000000000000000000000D /* DockerView.swift in Sources */,
 				A1000000000000000000000E /* ServerOverviewReading.swift in Sources */,
 				A10000000000000000000011 /* SharesReading.swift in Sources */,
+				A1000000000000000000003E /* FunraidBranding.swift in Sources */,
 				A1000000000000000000003D /* DiskStatusText.swift in Sources */,
 				A1000000000000000000003C /* LabeledValueRow.swift in Sources */,
 				A1000000000000000000003A /* RemoteAccessView.swift in Sources */,
@@ -433,12 +437,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.15.1;
+				MARKETING_VERSION = 0.15.2;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -452,12 +456,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 16;
+				CURRENT_PROJECT_VERSION = 17;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.15.1;
+				MARKETING_VERSION = 0.15.2;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
