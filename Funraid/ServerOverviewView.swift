@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ServerOverviewView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     var body: some View {
@@ -71,19 +70,8 @@ struct ServerOverviewView: View {
         }
     }
 
-    @ViewBuilder
     private func valueRow(_ label: LocalizedStringKey, value: String?) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(label)
-                valueText(value)
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            LabeledContent(label) {
-                valueText(value)
-            }
-        }
+        LabeledValueRow(label) { valueText(value) }
     }
 
     private func valueText(_ value: String?) -> some View {

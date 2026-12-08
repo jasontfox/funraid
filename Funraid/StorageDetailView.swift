@@ -2,7 +2,6 @@ import SwiftUI
 
 struct StorageDetailView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     private var load: FeatureLoad<StorageDetailReading> { state.storageDetail }
@@ -61,7 +60,9 @@ struct StorageDetailView: View {
                 if rows.isEmpty { Text(empty) }
                 ForEach(rows) { device in
                     DisclosureGroup {
-                        valueRow("Status", value: device.status)
+                        LabeledValueRow("Status") {
+                            DiskStatusText(device.status)
+                        }
                         valueRow("I/O errors", value: device.ioErrors?.formatted())
                         capacityRows(device.capacity)
                     } label: {
@@ -83,17 +84,8 @@ struct StorageDetailView: View {
         valueRow("Available", value: capacity?.freeBytes.map(bytes))
     }
 
-    @ViewBuilder
     private func valueRow(_ label: LocalizedStringKey, value: String?) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(label)
-                valueText(value)
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            LabeledContent(label) { valueText(value) }
-        }
+        LabeledValueRow(label) { valueText(value) }
     }
 
     @ViewBuilder

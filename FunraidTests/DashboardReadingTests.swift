@@ -1,8 +1,32 @@
 import Foundation
+import SwiftUI
 import XCTest
 @testable import Funraid
 
 final class DashboardReadingTests: XCTestCase {
+    func testDiskStatusPresentationUsesReportedConditionAndMochaColor() {
+        let cases: [(String?, String, Color)] = [
+            ("DISK_OK", "Normal", .mochaGreen),
+            ("DISK_NP", "Not present", .mochaText),
+            ("DISK_NP_MISSING", "Missing", .mochaRed),
+            ("DISK_DSBL", "Disabled", .mochaRed),
+            ("DISK_NP_DSBL", "Missing and disabled", .mochaRed),
+            ("DISK_DSBL_NEW", "Disabled replacement", .mochaRed),
+            ("DISK_WRONG", "Wrong drive", .mochaRed),
+            ("DISK_INVALID", "Invalid", .mochaWarning),
+            ("DISK_NEW", "New drive", .mochaWarning),
+            ("FUTURE_CODE", "FUTURE_CODE", .mochaText),
+            (nil, "Unavailable", .mochaText),
+        ]
+
+        for (status, title, color) in cases {
+            let presentation = DiskStatusPresentation(status)
+            XCTAssertEqual(presentation.title, title, status ?? "nil")
+            XCTAssertEqual(presentation.color, color, status ?? "nil")
+        }
+        XCTAssertEqual(DiskStatusPresentation(nil, unavailable: "Unknown").title, "Unknown")
+    }
+
     func testHealthySingleParityArrayIgnoresUnassignedSecondParityCount() throws {
         let response = """
             {"data":{

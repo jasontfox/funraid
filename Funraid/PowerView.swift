@@ -73,7 +73,7 @@ struct PowerView: View {
 
     private func detail(_ title: LocalizedStringKey, value: String, possibleDefault: Bool = false) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            Text(title).font(.subheadline).bold().foregroundStyle(.secondary)
             Text(value)
             if possibleDefault {
                 Text("May be a server default")

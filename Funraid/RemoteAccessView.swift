@@ -2,7 +2,6 @@ import SwiftUI
 
 struct RemoteAccessView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     private var load: FeatureLoad<RemoteAccessReading> { state.remoteAccess }
@@ -55,27 +54,12 @@ struct RemoteAccessView: View {
         case .unsupported:
             Text("This server does not expose Unraid Connect remote access settings.")
         case .settings(let mode, let forwarding):
-            detail("Configured mode", value: mode.rawValue)
+            LabeledValueRow("Configured mode", value: mode.rawValue)
             if mode.showsForwarding {
-                detail("Forwarding method", value: forwarding?.rawValue ?? "Unavailable")
+                LabeledValueRow("Forwarding method", value: forwarding?.rawValue ?? "Unavailable")
             }
             Text("These settings describe WebGUI access. Reachability requires a separate check.")
                 .font(.footnote)
-        }
-    }
-
-    @ViewBuilder
-    private func detail(_ title: LocalizedStringKey, value: String) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                Text(value)
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            LabeledContent(title) {
-                Text(value).fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 
