@@ -121,6 +121,7 @@ struct DockerView: View {
     @ViewBuilder
     private func containerStatus(_ container: DockerContainer) -> some View {
         let running = Text(container.state.rawValue)
+            .foregroundStyle(container.state.statusColor)
             .accessibilityLabel("Container state")
             .accessibilityValue(container.state.rawValue)
         let update = Text(container.update.rawValue)
@@ -160,6 +161,17 @@ struct DockerView: View {
                     .frame(width: 1)
                     .accessibilityHidden(true)
             }
+    }
+}
+
+private extension DockerContainer.State {
+    var statusColor: Color {
+        switch self {
+        case .running: .mochaGreen
+        case .stopped: .mochaRed
+        case .paused: .mochaWarning
+        case .unknown: .mochaText
+        }
     }
 }
 

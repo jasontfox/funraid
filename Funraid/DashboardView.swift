@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DashboardView: View {
     let state: FunraidState
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     var body: some View {
@@ -21,8 +22,8 @@ struct DashboardView: View {
             }
 
             Section("Server") {
-                LabeledContent("Name", value: state.reading?.name ?? "Unavailable")
-                LabeledContent("Unraid version", value: state.reading?.version ?? "Unavailable")
+                LabeledValueRow("Name", value: state.reading?.name ?? "Unavailable")
+                LabeledValueRow("Unraid version", value: state.reading?.version ?? "Unavailable")
                 NavigationLink {
                     ServerOverviewView(state: state)
                 } label: {
@@ -66,7 +67,7 @@ struct DashboardView: View {
                 let array = state.reading?.array
                 let status = array?.status ?? .unavailable
                 let showsDiskWarning = status == .degraded || status == .startedHealthUnconfirmed
-                LabeledContent("Array status") {
+                LabeledValueRow("Array status") {
                     Text(status.rawValue)
                         .foregroundStyle(showsDiskWarning ? Color.mochaWarning : Color.mochaText)
                 }
@@ -74,15 +75,17 @@ struct DashboardView: View {
                 if let array, showsDiskWarning {
                     ForEach(array.namedDiskIssues, id: \.self) { issue in
                         if let slot = issue.slot {
-                            LabeledContent(slot.title, value: issue.condition.rawValue)
+                            LabeledValueRow(Text(slot.title)) {
+                                Text(issue.condition.rawValue).foregroundStyle(Color.mochaRed)
+                            }
                         }
                     }
                     if array.hasUnavailableSlotDetails {
                         if let missingCount = array.missingCount, missingCount > 0 {
-                            LabeledContent("Missing disks", value: missingCount.formatted())
+                            LabeledValueRow("Missing disks", value: missingCount.formatted())
                         }
                         if let disabledCount = array.disabledCount, disabledCount > 0 {
-                            LabeledContent("Reported disabled slots", value: disabledCount.formatted())
+                            LabeledValueRow("Reported disabled slots", value: disabledCount.formatted())
                         }
                         Text("Affected slot details unavailable")
                             .font(.footnote)
@@ -90,7 +93,7 @@ struct DashboardView: View {
                     }
                 }
 
-                LabeledContent("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
+                LabeledValueRow("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
                 attachedDrives(for: array)
                 NavigationLink {
                     StorageDetailView(state: state)
@@ -177,25 +180,16 @@ struct DashboardView: View {
     private func attachedDrives(for array: ArrayReading?) -> some View {
         DisclosureGroup("Attached drives") {
             if let array, !array.attachedDrives.isEmpty {
-                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
-                    GridRow {
-                        Text("Drive")
-                        Text("Status")
-                    }
-                    .font(.caption)
-                    .foregroundStyle(Color.mochaText.opacity(0.8))
-                    .accessibilityHidden(true)
-
+                if dynamicTypeSize.isAccessibilitySize {
                     ForEach(array.attachedDrives.indices, id: \.self) { index in
                         let drive = array.attachedDrives[index]
-                        GridRow {
-                            Text(drive.slot?.title ?? "Unknown slot")
-                            Text(drive.status ?? "Unavailable")
-                                .font(.body.monospaced())
+                        LabeledValueRow(Text(drive.slot?.title ?? "Unknown slot")) {
+                            DiskStatusText(drive.status)
                         }
                     }
+                } else {
+                    attachedDrivesTable(array.attachedDrives)
                 }
-                .padding(.vertical, 8)
 
                 if !array.hasCompleteDriveList {
                     Text("Some drive details are unavailable")
@@ -206,5 +200,30 @@ struct DashboardView: View {
                     .font(.footnote)
             }
         }
+    }
+    private func attachedDrivesTable(_ drives: [AttachedDrive]) -> some View {
+        Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 10) {
+            GridRow {
+                Text("Drive")
+                Text("Status")
+            }
+            .font(.caption)
+            .foregroundStyle(Color.mochaText.opacity(0.8))
+            .accessibilityHidden(true)
+
+            ForEach(drives.indices, id: \.self) { index in
+                let drive = drives[index]
+                let name = drive.slot?.title ?? "Unknown slot"
+                let status = DiskStatusPresentation(drive.status)
+                GridRow {
+                    Text(name).bold().accessibilityHidden(true)
+                    Text(status.title)
+                        .foregroundStyle(status.color)
+                        .accessibilityLabel(name)
+                        .accessibilityValue(status.title)
+                }
+            }
+        }
+        .padding(.vertical, 8)
     }
 }

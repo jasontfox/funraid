@@ -2,7 +2,6 @@ import SwiftUI
 
 struct ServerSettingsView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     var body: some View {
@@ -63,16 +62,16 @@ struct ServerSettingsView: View {
         switch content {
         case .license(let details):
             if let details {
-                detail("Plan", value: details.plan)
-                detail("Registration state", value: details.state)
-                detail("License expiration", value: details.expiration.map(ServerLicense.formattedDate))
-                detail("Update coverage ends", value: details.updateExpiration.map(ServerLicense.formattedDate))
+                LabeledValueRow("Plan", value: details.plan ?? "Unavailable")
+                LabeledValueRow("Registration state", value: details.state ?? "Unavailable")
+                LabeledValueRow("License expiration", value: details.expiration.map(ServerLicense.formattedDate) ?? "Unavailable")
+                LabeledValueRow("Update coverage ends", value: details.updateExpiration.map(ServerLicense.formattedDate) ?? "Unavailable")
             } else {
                 Text("No registration details reported")
             }
         case .time(let zone, let sync):
-            detail("Time zone", value: zone)
-            detail("Time synchronization", value: sync.map { $0 ? "Enabled" : "Disabled" })
+            LabeledValueRow("Time zone", value: zone ?? "Unavailable")
+            LabeledValueRow("Time synchronization", value: sync.map { $0 ? "Enabled" : "Disabled" } ?? "Unavailable")
             Text("Unraid may supply defaults for time settings.")
                 .font(.footnote)
         case .roles(let roles):
@@ -85,21 +84,6 @@ struct ServerSettingsView: View {
             }
             Text("API keys can have additional permissions besides their roles.")
                 .font(.footnote)
-        }
-    }
-
-    @ViewBuilder
-    private func detail(_ title: LocalizedStringKey, value: String?) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                Text(value ?? "Unavailable")
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            LabeledContent(title) {
-                Text(value ?? "Unavailable").fixedSize(horizontal: false, vertical: true)
-            }
         }
     }
 

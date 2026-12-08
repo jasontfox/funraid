@@ -2,7 +2,6 @@ import SwiftUI
 
 struct NetworkServicesView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     var body: some View {
@@ -66,23 +65,8 @@ struct NetworkServicesView: View {
         .listRowBackground(Color.mochaSurface)
     }
 
-    @ViewBuilder
     private func statusRow(_ row: NetworkServiceRow) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(row.name)
-                Text(row.status.rawValue)
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            LabeledContent {
-                Text(row.status.rawValue)
-                    .fixedSize(horizontal: false, vertical: true)
-            } label: {
-                Text(row.name)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        LabeledValueRow(Text(row.name), value: row.status.rawValue)
     }
 
     @ViewBuilder

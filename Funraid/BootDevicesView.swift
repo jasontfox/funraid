@@ -2,7 +2,6 @@ import SwiftUI
 
 struct BootDevicesView: View {
     let state: FunraidState
-    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
     private var load: FeatureLoad<BootDevicesReading> { state.bootDevices }
@@ -59,10 +58,12 @@ struct BootDevicesView: View {
 
     private func deviceSection(_ device: BootDevice, displayNumber: Int?) -> some View {
         Section {
-            detail("Reported status", value: device.status ?? "Unknown")
-            detail("Filesystem", value: device.filesystem ?? "Unavailable")
-            detail("Filesystem total", value: device.capacity.map { bytes($0.totalBytes) } ?? "Unavailable")
-            detail("Filesystem available", value: device.capacity?.freeBytes.map(bytes) ?? "Unavailable")
+            LabeledValueRow("Reported status") {
+                DiskStatusText(device.status, unavailable: "Unknown")
+            }
+            LabeledValueRow("Filesystem", value: device.filesystem ?? "Unavailable")
+            LabeledValueRow("Filesystem total", value: device.capacity.map { bytes($0.totalBytes) } ?? "Unavailable")
+            LabeledValueRow("Filesystem available", value: device.capacity?.freeBytes.map(bytes) ?? "Unavailable")
         } header: {
             if let displayNumber {
                 Text("\(device.kind.rawValue) \(displayNumber)")
@@ -71,19 +72,6 @@ struct BootDevicesView: View {
             }
         }
         .listRowBackground(Color.mochaSurface)
-    }
-
-    @ViewBuilder
-    private func detail(_ title: LocalizedStringKey, value: String) -> some View {
-        if dynamicTypeSize.isAccessibilitySize {
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title)
-                Text(value)
-            }
-            .accessibilityElement(children: .combine)
-        } else {
-            LabeledContent(title) { Text(value).fixedSize(horizontal: false, vertical: true) }
-        }
     }
 
     private func bytes(_ count: Int64) -> String {
