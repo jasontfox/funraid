@@ -31,13 +31,11 @@ struct ServerSettingsView: View {
             }
         }
         .sheet(isPresented: $editingConnection) {
-            ServerSettingsConnectionSheet(state: state, isPresented: $editingConnection)
-        }
-        .sheet(isPresented: Binding(
-            get: { state.descriptionEdit != nil },
-            set: { if !$0 { state.cancelDescriptionEdit() } }
-        )) {
-            ServerDescriptionEditor(state: state)
+            NavigationStack {
+                ConnectionView(state: state, editing: true) { editingConnection = false }
+                    .navigationTitle("Connection")
+                    .navigationBarTitleDisplayMode(.inline)
+            }
         }
     }
 
@@ -52,10 +50,6 @@ struct ServerSettingsView: View {
                         .foregroundStyle(Color.mochaWarning)
                 }
                 contentRows(reading.content)
-                if group == .identity {
-                    Button("Edit Description") { state.beginDescriptionEdit() }
-                        .disabled(!state.canEditDescription)
-                }
                 if reading.requiresPermission, load.error == nil {
                     Label(ServerSettingsReadError.permissionRequired(group).localizedDescription,
                           systemImage: "exclamationmark.triangle")
@@ -74,7 +68,9 @@ struct ServerSettingsView: View {
     private func contentRows(_ content: ServerSettingsReading.Content) -> some View {
         switch content {
         case .identity(let identity):
-            ServerIdentityRows(identity: identity)
+            LabeledValueRow("Name", value: identity.name ?? "Unavailable")
+            LabeledValueRow("Description", value: identity.description.map { $0.isEmpty ? "None" : $0 } ?? "Unavailable")
+            LabeledValueRow("Model", value: identity.model ?? "Unavailable")
         case .license(let details):
             if let details {
                 LabeledValueRow("Plan", value: details.plan ?? "Unavailable")
@@ -137,130 +133,6 @@ struct ServerSettingsView: View {
         case .rejectedKey: return "Unraid rejected the saved API key"
         case .timedOut, .unreachable, .untrustedCertificate, .redirected: return error.localizedDescription
         default: return "This section is unavailable"
-        }
-    }
-}
-
-private struct ServerDescriptionEditor: View {
-    let state: FunraidState
-    @State private var editingConnection = false
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                if let edit = state.descriptionEdit {
-                    Section("Description") {
-                        TextField("Description", text: Binding(
-                            get: { state.descriptionEdit?.draft ?? "" },
-                            set: { state.changeDescriptionDraft($0) }
-                        ))
-                        .accessibilityLabel("Server description")
-                        .autocorrectionDisabled()
-                        .disabled(state.isSavingDescription)
-
-                        Text(edit.validationError ?? "Up to 64 UTF-16 code units. Leave blank to clear the description.")
-                            .font(.footnote)
-                            .foregroundStyle(edit.validationError == nil ? Color.mochaText : Color.mochaWarning)
-                    }
-                    .listRowBackground(Color.mochaSurface)
-
-                    if state.isSavingDescription {
-                        ProgressView("Saving description")
-                            .listRowBackground(Color.mochaSurface)
-                    }
-                    if let error = edit.error {
-                        Section {
-                            Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
-                                .foregroundStyle(Color.mochaWarning)
-                            connectionRecovery(error)
-                        }
-                        .listRowBackground(Color.mochaSurface)
-                    }
-                    if edit.requiresAcknowledgment {
-                        latestReading
-                    }
-                }
-            }
-            .foregroundStyle(Color.mochaText)
-            .scrollContentBackground(.hidden)
-            .background(Color.mochaBase)
-            .navigationTitle("Edit Description")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { state.cancelDescriptionEdit() }
-                        .disabled(state.isSavingDescription)
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Save") { state.saveDescription() }
-                        .disabled(state.isSavingDescription || state.descriptionEdit?.canSave != true)
-                }
-            }
-        }
-        .interactiveDismissDisabled(state.isSavingDescription)
-        .sheet(isPresented: $editingConnection) {
-            ServerSettingsConnectionSheet(state: state, isPresented: $editingConnection)
-        }
-    }
-
-    private var latestReading: some View {
-        let load = state.serverSettings[.identity]
-        return Section("Latest Identity") {
-            if let reading = load?.reading, case .identity(let identity) = reading.content {
-                if load?.error != nil {
-                    Text("Stale · Last updated \(reading.fetchedAt.formatted(.dateTime.month().day().hour().minute()))")
-                        .font(.footnote)
-                        .foregroundStyle(Color.mochaWarning)
-                }
-                ServerIdentityRows(identity: identity)
-            }
-            if load?.error as? UnraidError == .rejectedKey {
-                connectionRecovery(.rejectedKey)
-            } else if load?.error as? ServerSettingsReadError == .permissionRequired(.identity)
-                || (load?.error == nil && load?.reading?.requiresPermission == true) {
-                connectionRecovery(.permissionRequired(ServerSettingsGroup.identity.permission))
-            }
-            Button("Reload Identity") { Task { await state.reloadDescriptionIdentity() } }
-                .disabled(load?.isLoading == true || state.isSavingDescription)
-            Button("Use Latest Reading") { state.acknowledgeDescriptionBaseline() }
-                .disabled(!state.canAcknowledgeDescriptionBaseline)
-            Text("Use the latest reading to retry with your current draft.")
-                .font(.footnote)
-        }
-        .listRowBackground(Color.mochaSurface)
-    }
-
-    @ViewBuilder
-    private func connectionRecovery(_ error: ServerDescriptionError) -> some View {
-        if case .permissionRequired(let grant) = error {
-            Text("Create an Unraid API key with \(grant) and your existing grants, then save it in Connection Settings.")
-                .font(.footnote)
-            Button("Connection Settings") { editingConnection = true }
-        } else if error == .rejectedKey {
-            Button("Connection Settings") { editingConnection = true }
-        }
-    }
-}
-
-private struct ServerIdentityRows: View {
-    let identity: ServerIdentity
-
-    var body: some View {
-        LabeledValueRow("Name", value: identity.name ?? "Unavailable")
-        LabeledValueRow("Description", value: identity.description.map { $0.isEmpty ? "None" : $0 } ?? "Unavailable")
-        LabeledValueRow("Model", value: identity.model ?? "Unavailable")
-    }
-}
-
-private struct ServerSettingsConnectionSheet: View {
-    let state: FunraidState
-    @Binding var isPresented: Bool
-
-    var body: some View {
-        NavigationStack {
-            ConnectionView(state: state, editing: true) { isPresented = false }
-                .navigationTitle("Connection")
-                .navigationBarTitleDisplayMode(.inline)
         }
     }
 }

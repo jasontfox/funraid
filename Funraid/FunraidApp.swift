@@ -57,11 +57,6 @@ final class FunraidState {
     let systemLog: FeatureLoad<SystemLogReading>
     let bootDevices: FeatureLoad<BootDevicesReading>
     let serverSettings: [ServerSettingsGroup: FeatureLoad<ServerSettingsReading>]
-    private let descriptionArrayCheck: @Sendable (ServerProfile) async throws -> Void
-    private let descriptionWriter: @Sendable (String, String, ServerProfile) async throws -> Void
-    private var descriptionSaveTask: Task<Void, Never>?
-    private(set) var descriptionEdit: ServerDescriptionEdit?
-    var isSavingDescription: Bool { descriptionSaveTask != nil }
     let remoteAccess: FeatureLoad<RemoteAccessReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
@@ -106,14 +101,10 @@ final class FunraidState {
         systemLogReader: (@Sendable (ServerProfile) async throws -> SystemLogReading)? = nil,
         bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil,
         serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil,
-        descriptionArrayCheck: (@Sendable (ServerProfile) async throws -> Void)? = nil,
-        descriptionWriter: (@Sendable (String, String, ServerProfile) async throws -> Void)? = nil,
         remoteAccessReader: (@Sendable (ServerProfile) async throws -> RemoteAccessReading)? = nil
     ) {
         let client = UnraidClient()
         self.client = client
-        self.descriptionArrayCheck = descriptionArrayCheck ?? { try await client.checkDescriptionArrayState(for: $0) }
-        self.descriptionWriter = descriptionWriter ?? { try await client.updateServerDescription($0, name: $1, for: $2) }
         docker = FeatureLoad(read: dockerReader ?? { try await client.dockerContainers(for: $0) })
         overview = FeatureLoad(read: overviewReader ?? { try await client.serverOverview(for: $0) })
         shares = FeatureLoad(read: sharesReader ?? { try await client.shares(for: $0) })
@@ -265,130 +256,6 @@ final class FunraidState {
         }
     }
 
-    var canEditDescription: Bool {
-        profile != nil && descriptionEdit == nil && currentIdentity != nil
-    }
-
-    private var currentIdentity: ServerIdentity? {
-        guard let load = serverSettings[.identity], load.error == nil, !load.isLoading,
-              let reading = load.reading, !reading.isPartial,
-              case .identity(let identity) = reading.content, identity.isComplete else { return nil }
-        return identity
-    }
-
-    var canAcknowledgeDescriptionBaseline: Bool {
-        !isSavingDescription && descriptionEdit?.requiresAcknowledgment == true && currentIdentity != nil
-    }
-
-    func beginDescriptionEdit() {
-        guard canEditDescription, let identity = currentIdentity, let description = identity.description else { return }
-        descriptionEdit = .init(baseline: identity, draft: description)
-    }
-
-    func changeDescriptionDraft(_ draft: String) {
-        guard !isSavingDescription else { return }
-        descriptionEdit?.draft = draft
-    }
-
-    func cancelDescriptionEdit() {
-        guard !isSavingDescription else { return }
-        descriptionEdit = nil
-    }
-
-    func acknowledgeDescriptionBaseline() {
-        guard canAcknowledgeDescriptionBaseline, let identity = currentIdentity else { return }
-        descriptionEdit?.baseline = identity
-        descriptionEdit?.requiresAcknowledgment = false
-        descriptionEdit?.error = nil
-    }
-
-    func reloadDescriptionIdentity() async {
-        guard !isSavingDescription else { return }
-        await serverSettings[.identity]?.refresh(for: profile)
-    }
-
-    @discardableResult
-    func saveDescription() -> Task<Void, Never>? {
-        guard let profile, let load = serverSettings[.identity], let edit = descriptionEdit,
-              !isSavingDescription, edit.canSave else { return nil }
-        let requestedGeneration = generation
-        descriptionEdit?.error = nil
-        let task = Task {
-            defer {
-                if generation == requestedGeneration { descriptionSaveTask = nil }
-            }
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
-
-            do {
-                try await descriptionArrayCheck(profile)
-            } catch {
-                guard generation == requestedGeneration, !Task.isCancelled else { return }
-                descriptionEdit?.error = descriptionFailure(error, fallback: .arrayUnavailable)
-                return
-            }
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
-            await load.refresh(for: profile, superseding: true)
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
-            guard let fresh = currentIdentity, let name = fresh.name else {
-                descriptionEdit?.error = identityReadFailure(load)
-                return
-            }
-            guard fresh == edit.baseline else {
-                descriptionEdit?.requiresAcknowledgment = true
-                descriptionEdit?.error = .conflict
-                return
-            }
-
-            do {
-                try await descriptionWriter(edit.draft, name, profile)
-            } catch {
-                guard generation == requestedGeneration, !Task.isCancelled else { return }
-                let failure = descriptionFailure(error, fallback: .unconfirmed)
-                if failure != .unconfirmed {
-                    descriptionEdit?.error = failure
-                    return
-                }
-            }
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
-            await load.refresh(for: profile, superseding: true)
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
-            let expected = ServerIdentity(name: name, description: edit.draft, model: fresh.model)
-            if currentIdentity == expected {
-                descriptionEdit = nil
-                return
-            }
-            descriptionEdit?.requiresAcknowledgment = true
-            descriptionEdit?.error = descriptionReadbackFailure(load, expected: expected)
-        }
-        descriptionSaveTask = task
-        return task
-    }
-
-    private func descriptionFailure(_ error: any Error, fallback: ServerDescriptionError) -> ServerDescriptionError {
-        if error as? UnraidError == .rejectedKey { return .rejectedKey }
-        return error as? ServerDescriptionError ?? fallback
-    }
-
-    private func identityReadFailure(_ load: FeatureLoad<ServerSettingsReading>) -> ServerDescriptionError {
-        if load.error as? UnraidError == .rejectedKey { return .rejectedKey }
-        if load.error as? ServerSettingsReadError == .permissionRequired(.identity)
-            || (load.error == nil && load.reading?.requiresPermission == true) {
-            return .permissionRequired(ServerSettingsGroup.identity.permission)
-        }
-        return .identityUnavailable
-    }
-
-    private func descriptionReadbackFailure(
-        _ load: FeatureLoad<ServerSettingsReading>, expected: ServerIdentity
-    ) -> ServerDescriptionError {
-        guard load.error == nil, let reading = load.reading, case .identity(let reported) = reading.content else {
-            return .unconfirmed
-        }
-        let nameChanged = reported.name.map { !ServerIdentity.exactlyMatches($0, expected.name) } ?? false
-        let modelChanged = reported.model.map { !ServerIdentity.exactlyMatches($0, expected.model) } ?? false
-        return nameChanged || modelChanged ? .identityChanged(name: nameChanged, model: modelChanged) : .unconfirmed
-    }
-
     private func refreshFeature<Reading: Sendable>(_ load: FeatureLoad<Reading>, generation requestedGeneration: UUID) async {
         guard generation == requestedGeneration else { return }
         await load.refresh(for: profile)
@@ -413,9 +280,6 @@ final class FunraidState {
         power.reset()
         systemLog.reset()
         bootDevices.reset()
-        descriptionSaveTask?.cancel()
-        descriptionSaveTask = nil
-        descriptionEdit = nil
         serverSettings.values.forEach { $0.reset() }
         remoteAccess.reset()
         dockerIcons.reset()

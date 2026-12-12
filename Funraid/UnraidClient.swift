@@ -194,7 +194,7 @@ struct UnraidClient: Sendable {
               \(operation.field)(id: $id) { id type }
             }
             """
-        let request = try Self.request(for: profile, query: query, variables: NotificationVariables(id: id))
+        let request = try Self.request(for: profile, query: query, variables: .init(id: id))
         let data: Data
         let status: Int
         do {
@@ -283,10 +283,9 @@ struct UnraidClient: Sendable {
 
     func featureResponse<Envelope: Decodable>(
         _ type: Envelope.Type, for profile: ServerProfile, query: String, permission: any Error, unavailable: any Error,
-        maxResponseBytes: Int? = nil, variables: (any Encodable)? = nil
+        maxResponseBytes: Int? = nil
     ) async throws -> (envelope: Envelope, acceptsData: Bool) {
-        try Task.checkCancellation()
-        let (data, status) = try await execute(Self.request(for: profile, query: query, variables: variables))
+        let (data, status) = try await execute(Self.request(for: profile, query: query))
         switch status {
         case 200, 400: break
         case 300..<400: throw UnraidError.redirected
@@ -304,7 +303,7 @@ struct UnraidClient: Sendable {
     }
 
     private static func request(
-        for profile: ServerProfile, query: String, variables: (any Encodable)? = nil
+        for profile: ServerProfile, query: String, variables: Operation.Variables? = nil
     ) throws -> URLRequest {
         var request = URLRequest(url: profile.graphQLEndpoint)
         request.httpMethod = "POST"
@@ -413,21 +412,11 @@ struct UnraidClient: Sendable {
 
     private struct Operation: Encodable {
         let query: String
-        let variables: (any Encodable)?
+        let variables: Variables?
 
-        enum CodingKeys: String, CodingKey { case query, variables }
-
-        func encode(to encoder: any Encoder) throws {
-            var container = encoder.container(keyedBy: CodingKeys.self)
-            try container.encode(query, forKey: .query)
-            if let variables {
-                try container.encode(variables, forKey: .variables)
-            }
+        struct Variables: Encodable {
+            let id: String
         }
-    }
-
-    private struct NotificationVariables: Encodable {
-        let id: String
     }
 
     // Decode one value or record without discarding its siblings if its type is unexpected.
