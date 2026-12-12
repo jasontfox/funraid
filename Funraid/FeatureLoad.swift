@@ -16,12 +16,16 @@ final class FeatureLoad<Reading: Sendable> {
         self.read = read
     }
 
-    func refresh(for profile: ServerProfile?) async {
-        if let task {
+    func refresh(for profile: ServerProfile?, superseding: Bool = false) async {
+        if let task, !superseding {
             await task.value
             return
         }
         guard let profile, !Task.isCancelled else { return }
+        if superseding {
+            revision = UUID()
+            task?.cancel()
+        }
         let requestedRevision = revision
         let load = Task {
             defer {
@@ -32,10 +36,9 @@ final class FeatureLoad<Reading: Sendable> {
                 guard revision == requestedRevision, !Task.isCancelled else { return }
                 reading = fresh
                 error = nil
-            } catch is CancellationError {
-                return
             } catch {
                 guard revision == requestedRevision, !Task.isCancelled else { return }
+                if error is CancellationError, !superseding { return }
                 self.error = error
             }
         }

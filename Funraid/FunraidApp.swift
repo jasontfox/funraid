@@ -47,6 +47,10 @@ final class FunraidState {
     let storageDetail: FeatureLoad<StorageDetailReading>
     let parityHistory: FeatureLoad<ParityHistoryReading>
     let notifications: FeatureLoad<NotificationsReading>
+    private let notificationsWriter: @Sendable (NotificationMove, String, ServerProfile) async throws -> Void
+    private var notificationActionTask: Task<Void, Never>?
+    private(set) var pendingNotificationAction: PendingNotificationAction?
+    private(set) var notificationActionError: NotificationActionError?
     let networkInterfaces: FeatureLoad<NetworkServicesReading>
     let reportedServices: FeatureLoad<NetworkServicesReading>
     let power: FeatureLoad<PowerReading>
@@ -90,6 +94,7 @@ final class FunraidState {
         storageDetailReader: (@Sendable (ServerProfile) async throws -> StorageDetailReading)? = nil,
         parityHistoryReader: (@Sendable (ServerProfile) async throws -> ParityHistoryReading)? = nil,
         notificationsReader: (@Sendable (ServerProfile) async throws -> NotificationsReading)? = nil,
+        notificationsWriter: (@Sendable (NotificationMove, String, ServerProfile) async throws -> Void)? = nil,
         networkInterfacesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil,
         reportedServicesReader: (@Sendable (ServerProfile) async throws -> NetworkServicesReading)? = nil,
         powerReader: (@Sendable (ServerProfile) async throws -> PowerReading)? = nil,
@@ -108,6 +113,7 @@ final class FunraidState {
         storageDetail = FeatureLoad(read: storageDetailReader ?? { try await client.storageDetail(for: $0) })
         parityHistory = FeatureLoad(read: parityHistoryReader ?? { try await client.parityHistory(for: $0) })
         notifications = FeatureLoad(read: notificationsReader ?? { try await client.notifications(for: $0) })
+        self.notificationsWriter = notificationsWriter ?? { try await client.moveNotification($0, id: $1, for: $2) }
         networkInterfaces = FeatureLoad(read: networkInterfacesReader ?? { try await client.readNetworkInterfaces(for: $0) })
         reportedServices = FeatureLoad(read: reportedServicesReader ?? { try await client.readReportedServices(for: $0) })
         power = FeatureLoad(read: powerReader ?? { try await client.fetchPower(for: $0) })
@@ -192,6 +198,48 @@ final class FunraidState {
         await plugins.refresh(for: profile)
     }
 
+    struct PendingNotificationAction: Equatable {
+        let move: NotificationMove
+        let id: String
+    }
+
+    func canMoveNotification(_ move: NotificationMove, id: String) -> Bool {
+        profile != nil && pendingNotificationAction == nil && notifications.error == nil && !notifications.isLoading
+            && notifications.reading?.source(for: move)?.rows.contains(where: { $0.id == id }) == true
+    }
+
+    @discardableResult
+    func moveNotification(_ move: NotificationMove, id: String) -> Task<Void, Never>? {
+        guard let profile, canMoveNotification(move, id: id) else { return nil }
+        let requestedGeneration = generation
+        pendingNotificationAction = .init(move: move, id: id)
+        notificationActionError = nil
+
+        let task = Task {
+            defer {
+                if generation == requestedGeneration {
+                    pendingNotificationAction = nil
+                    notificationActionTask = nil
+                }
+            }
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            do {
+                try await notificationsWriter(move, id, profile)
+            } catch {
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                let failure: NotificationActionError = error as? UnraidError == .rejectedKey
+                    ? .rejectedKey
+                    : (error as? NotificationActionError ?? .unconfirmed)
+                notificationActionError = failure
+                if failure == .permissionRequired || failure == .rejectedKey { return }
+            }
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            await notifications.refresh(for: profile, superseding: true)
+        }
+        notificationActionTask = task
+        return task
+    }
+
     func refreshNetworkAndServices() async {
         let requestedGeneration = generation
         async let interfaces: Void = refreshFeature(networkInterfaces, generation: requestedGeneration)
@@ -222,6 +270,10 @@ final class FunraidState {
         virtualMachines.reset()
         storageDetail.reset()
         parityHistory.reset()
+        notificationActionTask?.cancel()
+        notificationActionTask = nil
+        pendingNotificationAction = nil
+        notificationActionError = nil
         notifications.reset()
         networkInterfaces.reset()
         reportedServices.reset()
