@@ -46,7 +46,7 @@ Use verified behaviors as release requirements. For example, a null reading can 
 
 ## Usage checkpoints, context compaction, and resets
 
-Compact the active release conversation at every milestone where you check usage. Do this after every step in the iteration loop, between EGM review phases and before dispatching a Goldfish batch, before integrating and releasing, and when rechecking usage after a reset. Save the work and record the current feature and branch, the last completed milestone, and the exact next action before compacting.
+After each feature release, check the active conversation's context usage. Compact only when more than 70% of the context window is in use. Before compacting, save the work and record the current feature and branch, the completed release, and the exact next action. Continue checking the account's usage limits at the milestones listed below.
 
 In Rex, confirm the active release conversation's pane and wait for an empty composer before sending input. Record the current byte size of that session's rollout log. Type `/compact` and press **Tab** to queue it, then confirm it appears in the Codex queue. Queue a short follow-up behind `/compact` to verify compaction and, if work remains, resume from the saved checkpoint. End the current turn so the queued command can run. Verify success by checking for a `compacted` event in the same session's rollout log after the recorded byte offset. This queue method works with `--no-daemon` because the interactive client runs the command once the active turn ends.
 
