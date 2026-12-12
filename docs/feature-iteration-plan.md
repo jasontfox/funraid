@@ -26,6 +26,8 @@ Use this queue as a coverage inventory. For each area, track the shipped release
 
 Keep multi-server profiles and having Funraid join a tailnet as separate designs. The Server Overview iteration uses the existing saved server. After the read-only releases, use the same loop for one management action at a time. Verify its final server state and failure behavior on a suitable test server before shipping it.
 
+The [write-capability discovery](designs/funraid-write-capabilities-discovery.md) records the proposed first maintenance and settings releases, including controls for installed Docker containers, their API grants, and what the live server verified. The [implementation plan](designs/funraid-write-capabilities-implementation-plan.md) defines the build order, code changes, and verification for each release.
+
 ## Iteration loop
 
 | Step | Work and completion evidence |
