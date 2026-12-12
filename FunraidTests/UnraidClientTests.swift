@@ -15,6 +15,7 @@ final class UnraidClientTests: XCTestCase {
         XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), "example-key")
         let body = try XCTUnwrap(request.httpBody)
         let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+        XCTAssertEqual(Set(packet.keys), ["query"])
         let query = try XCTUnwrap(packet["query"])
         XCTAssertTrue(query.contains("query FunraidDashboard"))
         XCTAssertTrue(query.contains("vars { name version mdColor mdNumMissing mdNumDisabled mdResyncAction mdResyncPos mdResyncDt }"))

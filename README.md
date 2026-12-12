@@ -22,7 +22,9 @@ Open **Plugins** to see installed Unraid OS plugin names from their manifest fil
 
 Open **Virtual Machines** to see each guest’s name and current power state. The screen requires Virtual Machines read access (`VMS:READ_ANY`). It reports when the inventory is unavailable, such as when Unraid’s VM Manager cannot provide a list.
 
-Open **Notifications** to read the first page of unread Unraid notices, warnings, and alerts. It uses Notifications read access (`NOTIFICATIONS:READ_ANY`) and leaves entries unread.
+Open **Notifications** to see the first 20 entries in Unread and Archive, with totals reported by Unraid. Swipe right on an unread notice to **Archive** it. Swipe left on an archived notice and tap **Mark Unread** to restore it. Funraid refreshes both sections after a move.
+
+Reading requires Notifications read access (`NOTIFICATIONS:READ_ANY`). Moving a notification requires Notifications update access (`NOTIFICATIONS:UPDATE_ANY`) on the same saved key. If Unraid denies the action, create a replacement key with update access and your existing permissions, then save it in **Connection Settings**.
 
 Open **Network and Services** for the server’s reported interface states and service status. Interfaces use Information read access (`INFO:READ_ANY`). Reported services use Services read access (`SERVICES:READ_ANY`). Each section can load with its own grant.
 

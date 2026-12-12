@@ -28,6 +28,8 @@ Keep multi-server profiles and having Funraid join a tailnet as separate designs
 
 The [write-capability discovery](designs/funraid-write-capabilities-discovery.md) records the proposed first maintenance and settings releases, including controls for installed Docker containers, their API grants, and what the live server verified. The [implementation plan](designs/funraid-write-capabilities-implementation-plan.md) defines the build order, code changes, and verification for each release.
 
+**Notification actions (v0.16.0).** Swipe right to archive a notice and use **Mark Unread** in Archive to restore it. The [notification actions verification](designs/funraid-notification-actions.md#verification-evidence) records both simulator runs and the live scoped-key round trip on Unraid 7.4.1.
+
 ## Iteration loop
 
 | Step | Work and completion evidence |
