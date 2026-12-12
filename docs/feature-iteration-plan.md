@@ -30,6 +30,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 
 **Notification actions (v0.16.0).** Swipe right to archive a notice and use **Mark Unread** in Archive to restore it. The [notification actions verification](designs/funraid-notification-actions.md#verification-evidence) records both simulator runs and the live scoped-key round trip on Unraid 7.4.1.
 
+**Server identity (v0.17.0).** View the server name, description, and model in **Server Settings → Identity**. [Server identity design and live findings](designs/funraid-server-description.md)
+
 ## Iteration loop
 
 | Step | Work and completion evidence |
