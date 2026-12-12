@@ -3,6 +3,7 @@ import Foundation
 extension UnraidClient {
     func readServerSettings(_ group: ServerSettingsGroup, for profile: ServerProfile) async throws -> ServerSettingsReading {
         let operation: (root: String, query: String) = switch group {
+        case .identity: ("vars", "query FunraidServerIdentity { vars { name comment sysModel } }")
         case .license: ("registration", "query FunraidRegistration { registration { type state expiration updateExpiration } }")
         case .time: ("systemTime", "query FunraidTimeSettings { systemTime { timeZone useNtp } }")
         case .roles: ("me", "query FunraidAPIRoles { me { roles } }")
@@ -22,16 +23,31 @@ extension UnraidClient {
         func reading(_ group: ServerSettingsGroup, at path: [GraphQLPath], acceptsData: Bool) throws -> ServerSettingsReading {
             let relevant = errors?.filter { $0.affects(path) || $0.path?.starts(with: path) == true } ?? []
             if relevant.contains(where: { $0.code == "UNAUTHENTICATED" }) { throw UnraidError.rejectedKey }
-            if relevant.contains(where: { $0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED" }) {
+            let denials = relevant.filter(\.deniesAccess)
+            if denials.contains(where: { group != .identity || !acceptsData || $0.affects(path) }) {
                 throw ServerSettingsReadError.permissionRequired(group)
             }
             guard acceptsData, let values = available(data, at: path) else {
+                if !denials.isEmpty { throw ServerSettingsReadError.permissionRequired(group) }
                 throw ServerSettingsReadError.unavailable(group)
             }
 
             var isPartial = !relevant.isEmpty
             let content: ServerSettingsReading.Content
             switch group {
+            case .identity:
+                let fields = values.vars?.value
+                let identity = ServerIdentity(
+                    name: available(fields?.name?.value, at: path + ["name"]).flatMap { $0.isEmpty ? nil : $0 },
+                    description: available(fields?.comment?.value, at: path + ["comment"]),
+                    model: available(fields?.sysModel?.value, at: path + ["sysModel"])
+                )
+                guard identity.name != nil || identity.description != nil || identity.model != nil else {
+                    if !denials.isEmpty { throw ServerSettingsReadError.permissionRequired(group) }
+                    throw ServerSettingsReadError.unavailable(group)
+                }
+                isPartial = isPartial || !identity.isComplete
+                content = .identity(identity)
             case .license:
                 content = try license(values, at: path, partial: &isPartial)
             case .time:
@@ -39,7 +55,9 @@ extension UnraidClient {
             case .roles:
                 content = try roles(values.me?.value?.roles?.value, at: path + ["roles"], partial: &isPartial)
             }
-            return ServerSettingsReading(content: content, isPartial: isPartial, fetchedAt: .now)
+            return ServerSettingsReading(
+                content: content, isPartial: isPartial, fetchedAt: .now, requiresPermission: !denials.isEmpty
+            )
         }
 
         private func license(_ values: Values, at path: [GraphQLPath], partial: inout Bool) throws -> ServerSettingsReading.Content {
@@ -104,20 +122,28 @@ extension UnraidClient {
         }
 
         struct Values: Decodable {
+            let vars: Tolerant<IdentityFields>?
             let registrationIsNull: Bool
             let registration: Tolerant<RegistrationFields>?
             let systemTime: Tolerant<TimeFields>?
             let me: Tolerant<RoleFields>?
 
-            enum CodingKeys: String, CodingKey { case registration, systemTime, me }
+            enum CodingKeys: String, CodingKey { case vars, registration, systemTime, me }
 
             init(from decoder: any Decoder) throws {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
+                vars = try fields.decodeIfPresent(Tolerant<IdentityFields>.self, forKey: .vars)
                 registrationIsNull = fields.contains(.registration) ? try fields.decodeNil(forKey: .registration) : false
                 registration = try fields.decodeIfPresent(Tolerant<RegistrationFields>.self, forKey: .registration)
                 systemTime = try fields.decodeIfPresent(Tolerant<TimeFields>.self, forKey: .systemTime)
                 me = try fields.decodeIfPresent(Tolerant<RoleFields>.self, forKey: .me)
             }
+        }
+
+        struct IdentityFields: Decodable {
+            let name: Tolerant<String>?
+            let comment: Tolerant<String>?
+            let sysModel: Tolerant<String>?
         }
 
         struct RegistrationFields: Decodable {

@@ -5,14 +5,19 @@ import XCTest
 @MainActor
 final class ServerSettingsTests: XCTestCase {
     private let profile = try! ServerProfile(address: "https://tower.example:8443", apiKey: "test-key")
+    private let identity = #"{"data":{"vars":{"name":"Tower","comment":" Home server's files ","sysModel":"Custom"}}}"#
     private let licensed = #"{"data":{"registration":{"type":"BASIC","state":"BASIC","expiration":"0","updateExpiration":null}}}"#
 
     func testSeparateQueriesUseTheSavedEndpointAndKey() async throws {
         let client = client(with: [
+            .init(200, identity),
             .init(200, licensed),
             .init(200, #"{"data":{"systemTime":{"timeZone":"America/New_York","useNtp":false}}}"#),
             .init(200, #"{"data":{"me":{"roles":["VIEWER"," GUEST ","ADMIN","VIEWER","Future"]}}}"#),
         ])
+        let reading = try await client.readServerSettings(.identity, for: profile)
+        XCTAssertEqual(reading.content, .identity(.init(name: "Tower", description: " Home server's files ", model: "Custom")))
+        XCTAssertFalse(reading.isPartial)
         let license = try await client.readServerSettings(.license, for: profile)
         XCTAssertEqual(license.content, .license(.init(plan: "Basic", state: "Registered", expiration: nil, updateExpiration: nil)))
         XCTAssertFalse(license.isPartial)
@@ -23,7 +28,7 @@ final class ServerSettingsTests: XCTestCase {
         XCTAssertFalse(roles.isPartial)
 
         let requests = FixtureProtocol.requests
-        XCTAssertEqual(requests.count, 3)
+        XCTAssertEqual(requests.count, 4)
         XCTAssertTrue(requests.allSatisfy {
             $0.httpMethod == "POST" && $0.url == profile.graphQLEndpoint
                 && $0.value(forHTTPHeaderField: "x-api-key") == profile.apiKey
@@ -32,10 +37,40 @@ final class ServerSettingsTests: XCTestCase {
             try JSONDecoder().decode([String: String].self, from: XCTUnwrap($0.httpBody))["query"]
         }
         XCTAssertEqual(queries, [
+            "query FunraidServerIdentity { vars { name comment sysModel } }",
             "query FunraidRegistration { registration { type state expiration updateExpiration } }",
             "query FunraidTimeSettings { systemTime { timeZone useNtp } }",
             "query FunraidAPIRoles { me { roles } }",
         ])
+    }
+
+    func testIdentityPreservesEmptyStringsAndValidSiblings() async throws {
+        let client = client(with: [
+            .init(200, #"{"data":{"vars":{"name":"Tower-2.lab","comment":"","sysModel":""}},"errors":[{"path":["me"],"extensions":{"code":"FORBIDDEN"}}]}"#),
+            .init(200, #"{"data":{"vars":{"name":"Tower","comment":null,"sysModel":19}}}"#),
+            .init(200, #"{"data":{"vars":{"name":"Tower","comment":"Present","sysModel":"Custom"}},"errors":[{"path":["vars","comment"],"extensions":{"code":"FORBIDDEN"}}]}"#),
+        ])
+        let empty = try await client.readServerSettings(.identity, for: profile)
+        XCTAssertEqual(empty.content, .identity(.init(name: "Tower-2.lab", description: "", model: "")))
+        XCTAssertFalse(empty.isPartial)
+        XCTAssertFalse(empty.requiresPermission)
+
+        let malformed = try await client.readServerSettings(.identity, for: profile)
+        XCTAssertEqual(malformed.content, .identity(.init(name: "Tower", description: nil, model: nil)))
+        XCTAssertTrue(malformed.isPartial)
+        XCTAssertFalse(malformed.requiresPermission)
+
+        let denied = try await client.readServerSettings(.identity, for: profile)
+        XCTAssertEqual(denied.content, .identity(.init(name: "Tower", description: nil, model: "Custom")))
+        XCTAssertTrue(denied.isPartial)
+        XCTAssertTrue(denied.requiresPermission)
+    }
+
+    func testIdentityRequiresAnEligibleHostnameForACompleteBaseline() {
+        XCTAssertTrue(ServerIdentity(name: "ABCDEFGHIJKLMN1", description: "", model: "").isComplete)
+        for name in ["", "ABCDEFGHIJKLMN10", "Tower-", "Tower.", "Tower_1", "Töwer", "Tower\n"] {
+            XCTAssertFalse(ServerIdentity(name: name, description: "", model: "").isComplete, name.debugDescription)
+        }
     }
 
     func testRegistrationNullPlanLabelsAndDateBoundaries() async throws {
@@ -101,6 +136,8 @@ final class ServerSettingsTests: XCTestCase {
 
     func testRejectsMissingMalformedAndErrorAffectedRoots() async {
         let cases: [(ServerSettingsGroup, String)] = [
+            (.identity, #"{"data":{"vars":{"name":null,"comment":null}}}"#),
+            (.identity, #"{"data":{"vars":{"name":"Tower","comment":"Present","sysModel":"Custom"}},"errors":[{"path":["vars"]}]}"#),
             (.license, #"{"data":{}}"#),
             (.license, #"{"data":{"registration":12}}"#),
             (.license, #"{"data":{"registration":null},"errors":[{"path":["registration","state"]}]}"#),
@@ -117,6 +154,7 @@ final class ServerSettingsTests: XCTestCase {
 
     func testDenialUsesOperationGrantAndRejectedKeyTakesPrecedence() async {
         let client = client(with: [
+            .init(200, #"{"data":{"vars":null},"errors":[{"path":["vars"],"extensions":{"code":"FORBIDDEN"}}]}"#),
             .init(403, ""),
             .init(400, #"{"errors":[{"extensions":{"code":"FORBIDDEN"}}]}"#),
             .init(200, #"{"errors":[{"path":["me","roles",0],"extensions":{"code":"UNAUTHORIZED"}}]}"#),
@@ -138,6 +176,7 @@ final class ServerSettingsTests: XCTestCase {
         let state = FunraidState(serverSettingsReader: { group, _ in try await reader.read(group) })
         state.setProfile(profile, reading: nil)
         await state.refreshServerSettings()
+        XCTAssertEqual(state.serverSettings[.identity]?.reading?.content, .identity(.init(name: "Tower", description: "", model: "")))
         XCTAssertEqual(state.serverSettings[.license]?.reading?.content, .license(nil))
         XCTAssertEqual(state.serverSettings[.time]?.reading?.content, .time(zone: "UTC", synchronizationEnabled: true))
         XCTAssertEqual(state.serverSettings[.roles]?.error as? ServerSettingsReadError, .permissionRequired(.roles))
@@ -146,7 +185,7 @@ final class ServerSettingsTests: XCTestCase {
         XCTAssertNil(roleHolder.error)
         XCTAssertEqual(roleHolder.reading, roles)
         let counts = await reader.counts
-        XCTAssertEqual(counts, [.license: 1, .time: 1, .roles: 2])
+        XCTAssertEqual(counts, [.identity: 1, .license: 1, .time: 1, .roles: 2])
     }
 
     func testProfileReplacementClearsAllAndDiscardsLateResult() async throws {
@@ -157,6 +196,7 @@ final class ServerSettingsTests: XCTestCase {
         let state = FunraidState(serverSettingsReader: { group, profile in
             switch group {
             case .roles: try await held.read(profile)
+            case .identity: ServerSettingsReading(content: .identity(.init(name: "Tower", description: "", model: "")), isPartial: false, fetchedAt: .now)
             case .license: ServerSettingsReading(content: .license(nil), isPartial: false, fetchedAt: .now)
             case .time: ServerSettingsReading(content: .time(zone: "UTC", synchronizationEnabled: false), isPartial: false, fetchedAt: .now)
             }
@@ -203,6 +243,8 @@ private actor SettingsReader {
     func read(_ group: ServerSettingsGroup) throws -> ServerSettingsReading {
         counts[group, default: 0] += 1
         switch group {
+        case .identity:
+            return ServerSettingsReading(content: .identity(.init(name: "Tower", description: "", model: "")), isPartial: false, fetchedAt: .now)
         case .license:
             return ServerSettingsReading(content: .license(nil), isPartial: false, fetchedAt: .now)
         case .time:

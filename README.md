@@ -34,7 +34,7 @@ Open **System Log** for the latest 25 lines of the current syslog. The screen us
 
 Open **Boot Devices** under **Storage** for reported USB flash or internal boot devices, slot status, filesystem and per-device filesystem space. The screen uses Array read access (`ARRAY:READ_ANY`).
 
-Open **Server Settings** for local license metadata, the reported time zone and synchronization setting, and the saved key’s API roles. Each section loads independently with its read grant (`REGISTRATION:READ_ANY`, `VARS:READ_ANY`, or `ME:READ_ANY`). Use the Unraid WebGUI to check for OS updates.
+Open **Server Settings** for the server name, description, and model, local license metadata, the reported time zone and synchronization setting, and the saved key’s API roles. Each section loads independently with its read grant (`REGISTRATION:READ_ANY`, `VARS:READ_ANY`, or `ME:READ_ANY`). Use the Unraid WebGUI to check for OS updates.
 
 Open **Remote Access** to read the configured Unraid Connect WebGUI access mode and forwarding method on servers that expose the plugin query. It uses Connect read access (`CONNECT:READ_ANY`). Funraid continues to use your saved HTTPS connection.
 
