@@ -1,10 +1,11 @@
 import Foundation
 
 enum ServerSettingsGroup: CaseIterable, Hashable, Sendable {
-    case license, time, roles
+    case identity, license, time, roles
 
     var title: String {
         switch self {
+        case .identity: "Identity"
         case .license: "License"
         case .time: "Date & time"
         case .roles: "API roles"
@@ -14,7 +15,7 @@ enum ServerSettingsGroup: CaseIterable, Hashable, Sendable {
     var permission: String {
         switch self {
         case .license: "REGISTRATION:READ_ANY"
-        case .time: "VARS:READ_ANY"
+        case .identity, .time: "VARS:READ_ANY"
         case .roles: "ME:READ_ANY"
         }
     }
@@ -22,6 +23,7 @@ enum ServerSettingsGroup: CaseIterable, Hashable, Sendable {
 
 struct ServerSettingsReading: Equatable, Sendable {
     enum Content: Equatable, Sendable {
+        case identity(ServerIdentity)
         case license(ServerLicense?)
         case time(zone: String?, synchronizationEnabled: Bool?)
         case roles([String])
@@ -30,6 +32,31 @@ struct ServerSettingsReading: Equatable, Sendable {
     let content: Content
     let isPartial: Bool
     let fetchedAt: Date
+    let requiresPermission: Bool
+
+    init(content: Content, isPartial: Bool, fetchedAt: Date, requiresPermission: Bool = false) {
+        self.content = content
+        self.isPartial = isPartial
+        self.fetchedAt = fetchedAt
+        self.requiresPermission = requiresPermission
+    }
+}
+
+struct ServerIdentity: Equatable, Sendable {
+    let name: String?
+    let description: String?
+    let model: String?
+
+    var isComplete: Bool {
+        guard let name, let last = name.utf8.last, name.utf8.count <= 15,
+              last != 45, last != 46, description != nil, model != nil else { return false }
+        return name.utf8.allSatisfy { byte in
+            switch byte {
+            case 45, 46, 48...57, 65...90, 97...122: true
+            default: false
+            }
+        }
+    }
 }
 
 struct ServerLicense: Equatable, Sendable {

@@ -50,6 +50,13 @@ struct ServerSettingsView: View {
                         .foregroundStyle(Color.mochaWarning)
                 }
                 contentRows(reading.content)
+                if reading.requiresPermission, load.error == nil {
+                    Label(ServerSettingsReadError.permissionRequired(group).localizedDescription,
+                          systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.mochaWarning)
+                    permissionInstructions(group)
+                    Button("Connection Settings") { editingConnection = true }
+                }
             } else if load.error == nil {
                 ProgressView("Loading")
             }
@@ -60,6 +67,10 @@ struct ServerSettingsView: View {
     @ViewBuilder
     private func contentRows(_ content: ServerSettingsReading.Content) -> some View {
         switch content {
+        case .identity(let identity):
+            LabeledValueRow("Name", value: identity.name ?? "Unavailable")
+            LabeledValueRow("Description", value: identity.description.map { $0.isEmpty ? "None" : $0 } ?? "Unavailable")
+            LabeledValueRow("Model", value: identity.model ?? "Unavailable")
         case .license(let details):
             if let details {
                 LabeledValueRow("Plan", value: details.plan ?? "Unavailable")
@@ -101,8 +112,7 @@ struct ServerSettingsView: View {
                 .foregroundStyle(Color.mochaWarning)
         }
         if permissionRequired {
-            Text("In Unraid, open Settings → Management Access → API Keys. Create a key with \(group.permission) and your existing read permissions. Enter it under New API key and tap Save connection.")
-                .font(.footnote)
+            permissionInstructions(group)
         }
         if permissionRequired || rejectedKey {
             Button("Connection Settings") { editingConnection = true }
@@ -110,6 +120,11 @@ struct ServerSettingsView: View {
             Button("Retry") { Task { await load.refresh(for: state.profile) } }
                 .disabled(load.isLoading)
         }
+    }
+
+    private func permissionInstructions(_ group: ServerSettingsGroup) -> some View {
+        Text("In Unraid, open Settings → Management Access → API Keys. Create a key with \(group.permission) and your existing grants. Enter it under New API key and tap Save connection.")
+            .font(.footnote)
     }
 
     private func errorMessage(_ error: any Error) -> String {
