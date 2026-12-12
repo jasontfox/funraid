@@ -165,25 +165,66 @@ struct UnraidClient: Sendable {
         let query = """
             query FunraidNotifications {
               notifications {
-                overview { unread { total } }
-                list(filter: { type: UNREAD, offset: 0, limit: 20 }) {
+                overview { unread { total } archive { total } }
+                unread: list(filter: { type: UNREAD, offset: 0, limit: 20 }) {
+                  id title subject description importance timestamp
+                }
+                archive: list(filter: { type: ARCHIVE, offset: 0, limit: 20 }) {
                   id title subject description importance timestamp
                 }
               }
             }
             """
-        let (data, status) = try await execute(Self.request(for: profile, query: query))
-        switch status {
-        case 200, 400: break
-        case 300..<400: throw UnraidError.redirected
-        case 401: throw UnraidError.rejectedKey
-        case 403: throw NotificationsReadError.permissionRequired
-        default: throw NotificationsReadError.unavailable
+        let response = try await featureResponse(
+            NotificationsResponse.self, for: profile, query: query,
+            permission: NotificationsReadError.permissionRequired, unavailable: NotificationsReadError.unavailable
+        )
+        return try response.envelope.reading(acceptData: response.acceptsData)
+    }
+
+    func moveNotification(_ move: NotificationMove, id: String, for profile: ServerProfile) async throws {
+        let operation: (name: String, field: String, destination: String, missingPrefix: String) = switch move {
+        case .archive:
+            ("FunraidArchiveNotification", "archiveNotification", "ARCHIVE", "Could not find notification in unreads: ")
+        case .markUnread:
+            ("FunraidUnreadNotification", "unreadNotification", "UNREAD", "Could not find notification in archive: ")
         }
-        guard let response = try? JSONDecoder().decode(NotificationsResponse.self, from: data) else {
-            throw NotificationsReadError.unavailable
+        let query = """
+            mutation \(operation.name)($id: PrefixedID!) {
+              \(operation.field)(id: $id) { id type }
+            }
+            """
+        let request = try Self.request(for: profile, query: query, variables: .init(id: id))
+        let data: Data
+        let status: Int
+        do {
+            try Task.checkCancellation()
+            (data, status) = try await execute(request)
+        } catch {
+            throw NotificationActionError.unconfirmed
         }
-        return try response.reading(acceptData: status == 200)
+        let response = try? JSONDecoder().decode(NotificationMoveResponse.self, from: data)
+        let errors = response?.errors ?? []
+        if status == 401 || errors.contains(where: { $0.code == "UNAUTHENTICATED" }) {
+            throw UnraidError.rejectedKey
+        }
+        if status == 403 { throw NotificationActionError.permissionRequired }
+        guard status == 200 || status == 400 else { throw NotificationActionError.unconfirmed }
+
+        let path: [GraphQLPath] = [.field(operation.field)]
+        if errors.contains(where: { $0.deniesAccess && $0.affects(path) }) {
+            throw NotificationActionError.permissionRequired
+        }
+        if errors.contains(where: {
+            $0.path == path && ($0.code == "NOT_FOUND" || $0.message?.hasPrefix(operation.missingPrefix) == true)
+        }) {
+            throw NotificationActionError.staleSource
+        }
+        guard status == 200, !errors.contains(where: { $0.affects(path) || $0.path?.starts(with: path) == true }),
+              let moved = response?.data?[operation.field]?.value,
+              moved.id == id, moved.type == operation.destination else {
+            throw NotificationActionError.unconfirmed
+        }
     }
 
     func dockerContainers(for profile: ServerProfile) async throws -> DockerReading {
@@ -261,13 +302,15 @@ struct UnraidClient: Sendable {
         try request(for: profile, query: dashboardQuery)
     }
 
-    private static func request(for profile: ServerProfile, query: String) throws -> URLRequest {
+    private static func request(
+        for profile: ServerProfile, query: String, variables: Operation.Variables? = nil
+    ) throws -> URLRequest {
         var request = URLRequest(url: profile.graphQLEndpoint)
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(profile.apiKey, forHTTPHeaderField: "x-api-key")
-        request.httpBody = try JSONEncoder().encode(Operation(query: query))
+        request.httpBody = try JSONEncoder().encode(Operation(query: query, variables: variables))
         return request
     }
 
@@ -369,6 +412,11 @@ struct UnraidClient: Sendable {
 
     private struct Operation: Encodable {
         let query: String
+        let variables: Variables?
+
+        struct Variables: Encodable {
+            let id: String
+        }
     }
 
     // Decode one value or record without discarding its siblings if its type is unexpected.
@@ -398,20 +446,25 @@ struct UnraidClient: Sendable {
             if errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
                 throw UnraidError.rejectedKey
             }
-            let root: [GraphQLPath] = ["notifications"]
-            if errors?.contains(where: {
-                ($0.code == "FORBIDDEN" || $0.code == "UNAUTHORIZED")
-                    && ($0.affects(root) || $0.path?.starts(with: root) == true)
-            }) == true {
-                throw NotificationsReadError.permissionRequired
-            }
-            let listPath = root + ["list"]
-            guard acceptData, let node = data?.notifications,
-                  let entries = available(node.list?.value, at: listPath) else {
+            let node = acceptData ? data?.notifications : nil
+            let unread = page(node?.unread?.value, total: node?.overview?.value?.unread?.value?.total?.value, alias: "unread")
+            let archive = page(node?.archive?.value, total: node?.overview?.value?.archive?.value?.total?.value, alias: "archive")
+            if unread == nil, archive == nil {
+                if errors?.contains(where: {
+                    $0.deniesAccess && ($0.affects(["notifications", "unread"]) || $0.affects(["notifications", "archive"]))
+                }) == true {
+                    throw NotificationsReadError.permissionRequired
+                }
                 throw NotificationsReadError.unavailable
             }
+            return NotificationsReading(unread: unread, archive: archive, fetchedAt: .now)
+        }
+
+        private func page(_ entries: [Tolerant<Entry>]?, total: Int?, alias: GraphQLPath) -> NotificationPage? {
+            let listPath: [GraphQLPath] = ["notifications", alias]
+            guard let entries = available(entries, at: listPath) else { return nil }
             var isPartial = errors?.contains { $0.path?.starts(with: listPath) == true } ?? false
-            if entries.isEmpty, isPartial { throw NotificationsReadError.unavailable }
+            if entries.isEmpty, isPartial { return nil }
             var ids: Set<String> = []
             let sorted = entries.enumerated().compactMap { index, entry -> ServerNotification? in
                 let path = listPath + [.index(index)]
@@ -435,13 +488,13 @@ struct UnraidClient: Sendable {
                 default: return false
                 }
             }
-            guard entries.isEmpty || !sorted.isEmpty else { throw NotificationsReadError.unavailable }
+            guard entries.isEmpty || !sorted.isEmpty else { return nil }
             let rows = Array(sorted.prefix(20))
-            let total = available(node.overview?.value?.unread?.value?.total?.value, at: root + ["overview", "unread", "total"])
-            let unread = total.flatMap { value in
-                value >= rows.count && (!rows.isEmpty || value == 0) ? value : nil
+            let totalPath: [GraphQLPath] = ["notifications", "overview", alias, "total"]
+            let validTotal = available(total, at: totalPath).flatMap { value in
+                value >= sorted.count && (!rows.isEmpty || value == 0) ? value : nil
             }
-            return NotificationsReading(rows: rows, unreadTotal: unread, isPartial: isPartial, fetchedAt: .now)
+            return NotificationPage(rows: rows, total: validTotal, isPartial: isPartial)
         }
 
         private func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
@@ -454,13 +507,15 @@ struct UnraidClient: Sendable {
 
         struct Node: Decodable {
             let overview: Tolerant<Overview>?
-            let list: Tolerant<[Tolerant<Entry>]>?
+            let unread: Tolerant<[Tolerant<Entry>]>?
+            let archive: Tolerant<[Tolerant<Entry>]>?
         }
 
         struct Overview: Decodable {
-            let unread: Tolerant<Unread>?
+            let unread: Tolerant<Count>?
+            let archive: Tolerant<Count>?
 
-            struct Unread: Decodable {
+            struct Count: Decodable {
                 let total: Tolerant<Int>?
             }
         }
@@ -472,6 +527,16 @@ struct UnraidClient: Sendable {
             let description: Tolerant<String>?
             let importance: Tolerant<String>?
             let timestamp: Tolerant<String>?
+        }
+    }
+
+    private struct NotificationMoveResponse: Decodable {
+        let data: [String: Tolerant<MovedNotification>]?
+        let errors: [GraphQLFailure]?
+
+        struct MovedNotification: Decodable {
+            let id: String
+            let type: String
         }
     }
 
@@ -1012,10 +1077,10 @@ struct UnraidClient: Sendable {
         let message: String?
 
         var code: String? { extensions?.code }
+        var deniesAccess: Bool { code == "FORBIDDEN" || code == "UNAUTHORIZED" }
 
         var deniesDockerList: Bool {
-            (code == "FORBIDDEN" || code == "UNAUTHORIZED")
-                && (path == ["docker"] || path == ["docker", "containers"])
+            deniesAccess && (path == ["docker"] || path == ["docker", "containers"])
         }
 
         func affects(_ location: [GraphQLPath]) -> Bool {

@@ -11,24 +11,16 @@ struct NotificationsView: View {
             if let error = load.error {
                 errorSection(error)
             }
+            if let error = state.notificationActionError {
+                actionErrorSection(error)
+            }
+            if let action = state.pendingNotificationAction {
+                ProgressView(action.move == .archive ? "Archiving notification…" : "Marking notification unread…")
+                    .listRowBackground(Color.mochaSurface)
+            }
             if let reading = load.reading {
-                Section {
-                    if reading.isPartial {
-                        Label("Some notification details are unavailable", systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(Color.mochaWarning)
-                    }
-                    if reading.rows.isEmpty {
-                        Text("No unread notifications reported")
-                    }
-                    ForEach(reading.rows) { row in
-                        notificationRow(row)
-                    }
-                } header: {
-                    if let total = reading.unreadTotal, total > 0 {
-                        Text("\(total) unread reported")
-                    }
-                }
-                .listRowBackground(Color.mochaSurface)
+                notificationSection("Unread", page: reading.unread, move: .archive)
+                notificationSection("Archive", page: reading.archive, move: .markUnread)
             } else if load.error == nil {
                 ProgressView("Loading notifications")
                     .listRowBackground(Color.mochaSurface)
@@ -59,6 +51,53 @@ struct NotificationsView: View {
                     .navigationBarTitleDisplayMode(.inline)
             }
         }
+    }
+
+    private func notificationSection(_ title: String, page: NotificationPage?, move: NotificationMove) -> some View {
+        Section {
+            if let page {
+                if page.isPartial {
+                    Label("Some notification details are unavailable", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.mochaWarning)
+                }
+                if page.rows.isEmpty {
+                    Text("No notifications")
+                }
+                ForEach(page.rows) { row in
+                    let canMove = state.canMoveNotification(move, id: row.id)
+                    notificationRow(row)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityActions {
+                            if canMove { moveButton(move, id: row.id) }
+                        }
+                        .swipeActions(edge: move == .archive ? .leading : .trailing, allowsFullSwipe: move == .archive) {
+                            if canMove { moveButton(move, id: row.id) }
+                        }
+                }
+            } else {
+                Text("Notifications unavailable")
+                    .foregroundStyle(Color.mochaWarning)
+            }
+        } header: {
+            if let total = page?.total {
+                Text("\(title) (\(total))")
+            } else {
+                Text(title)
+            }
+        }
+        .listRowBackground(Color.mochaSurface)
+    }
+
+    private func moveButton(_ move: NotificationMove, id: String) -> some View {
+        Button {
+            state.moveNotification(move, id: id)
+        } label: {
+            Label(
+                move == .archive ? "Archive" : "Mark Unread",
+                systemImage: move == .archive ? "archivebox" : "envelope.badge"
+            )
+        }
+        .tint(Color.mochaAccent)
     }
 
     private func notificationRow(_ row: ServerNotification) -> some View {
@@ -100,8 +139,23 @@ struct NotificationsView: View {
             if permissionRequired || rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
             } else {
-                Button("Retry") { Task { await load.refresh(for: state.profile) } }
+                Button("Refresh") { Task { await load.refresh(for: state.profile) } }
                     .disabled(load.isLoading)
+            }
+        }
+        .listRowBackground(Color.mochaSurface)
+    }
+
+    private func actionErrorSection(_ error: NotificationActionError) -> some View {
+        Section {
+            Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
+                .foregroundStyle(Color.mochaWarning)
+            if error == .permissionRequired {
+                Text("In Unraid, create a key with Notifications update access (NOTIFICATIONS:UPDATE_ANY) and your existing permissions. Enter it under New API key and tap Save connection.")
+                    .font(.footnote)
+            }
+            if error == .permissionRequired || error == .rejectedKey {
+                Button("Connection Settings") { editingConnection = true }
             }
         }
         .listRowBackground(Color.mochaSurface)
