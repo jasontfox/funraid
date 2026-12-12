@@ -57,6 +57,12 @@ final class FunraidState {
     let systemLog: FeatureLoad<SystemLogReading>
     let bootDevices: FeatureLoad<BootDevicesReading>
     let serverSettings: [ServerSettingsGroup: FeatureLoad<ServerSettingsReading>]
+    private let webGUIThemeWriter: @Sendable (WebGUITheme, ServerProfile) async throws -> Void
+    private var webGUIThemeTask: Task<Void, Never>?
+    private var webGUIThemeRecovery: UUID?
+    private(set) var webGUIThemeDraft: WebGUITheme?
+    private(set) var webGUIThemeSaveIssue: WebGUIThemeSaveIssue?
+    private(set) var savedWebGUIThemeNeedsReload = false
     let remoteAccess: FeatureLoad<RemoteAccessReading>
     let dockerIcons = DockerIconLoader()
     private var started = false
@@ -101,6 +107,7 @@ final class FunraidState {
         systemLogReader: (@Sendable (ServerProfile) async throws -> SystemLogReading)? = nil,
         bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil,
         serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil,
+        webGUIThemeWriter: (@Sendable (WebGUITheme, ServerProfile) async throws -> Void)? = nil,
         remoteAccessReader: (@Sendable (ServerProfile) async throws -> RemoteAccessReading)? = nil
     ) {
         let client = UnraidClient()
@@ -120,6 +127,7 @@ final class FunraidState {
         systemLog = FeatureLoad(read: systemLogReader ?? { try await client.fetchSystemLog(for: $0) })
         bootDevices = FeatureLoad(read: bootDevicesReader ?? { try await client.fetchBootDevices(for: $0) })
         remoteAccess = FeatureLoad(read: remoteAccessReader ?? { try await client.readRemoteAccess(for: $0) })
+        self.webGUIThemeWriter = webGUIThemeWriter ?? { try await client.setWebGUITheme($0, for: $1) }
         let settingsReader: @Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading =
             serverSettingsReader ?? { try await client.readServerSettings($0, for: $1) }
         serverSettings = Dictionary(uniqueKeysWithValues: ServerSettingsGroup.allCases.map { group in
@@ -247,12 +255,111 @@ final class FunraidState {
         _ = await (interfaces, services)
     }
 
-    func refreshServerSettings() async {
+    var confirmedWebGUITheme: WebGUITheme? {
+        guard case .webGUI(let theme) = serverSettings[.webGUI]?.reading?.content else { return nil }
+        return theme
+    }
+
+    var isSavingWebGUITheme: Bool { webGUIThemeTask != nil }
+
+    var canSaveWebGUITheme: Bool {
+        guard profile != nil, !isSavingWebGUITheme, let load = serverSettings[.webGUI],
+              !load.isLoading, load.error == nil,
+              let confirmedWebGUITheme, let webGUIThemeDraft, webGUIThemeDraft != confirmedWebGUITheme else {
+            return false
+        }
+        switch webGUIThemeSaveIssue {
+        case nil, .changedOnServer: return true
+        case .permissionRequired, .rejectedKey, .unconfirmed: return false
+        }
+    }
+
+    func selectWebGUITheme(_ theme: WebGUITheme) {
+        guard !isSavingWebGUITheme else { return }
+        webGUIThemeDraft = theme == confirmedWebGUITheme ? nil : theme
+        savedWebGUIThemeNeedsReload = false
+    }
+
+    @discardableResult
+    func saveWebGUITheme() -> Task<Void, Never>? {
+        guard canSaveWebGUITheme, let profile, let load = serverSettings[.webGUI],
+              let baseline = confirmedWebGUITheme, let selectedTheme = webGUIThemeDraft else { return nil }
+        let requestedGeneration = generation
+        webGUIThemeSaveIssue = nil
+        savedWebGUIThemeNeedsReload = false
+        let task = Task {
+            defer {
+                if generation == requestedGeneration { webGUIThemeTask = nil }
+            }
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            let preflight = await load.refresh(for: profile, superseding: true)
+            guard generation == requestedGeneration, !Task.isCancelled,
+                  case .webGUI(let currentTheme?) = preflight?.content else { return }
+            guard currentTheme == baseline else {
+                webGUIThemeSaveIssue = .changedOnServer
+                return
+            }
+
+            do {
+                try await webGUIThemeWriter(selectedTheme, profile)
+            } catch {
+                guard generation == requestedGeneration, !Task.isCancelled else { return }
+                if error as? WebGUIThemeSaveIssue == .permissionRequired {
+                    webGUIThemeSaveIssue = .permissionRequired
+                    return
+                }
+                if error as? UnraidError == .rejectedKey {
+                    webGUIThemeSaveIssue = .rejectedKey
+                    return
+                }
+            }
+
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            let readback = await load.refresh(for: profile, superseding: true)
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            if readback?.content == .webGUI(selectedTheme) {
+                webGUIThemeDraft = nil
+                savedWebGUIThemeNeedsReload = true
+            } else {
+                webGUIThemeSaveIssue = .unconfirmed
+            }
+        }
+        webGUIThemeTask = task
+        return task
+    }
+
+    func refreshServerSettings(manual: Bool = false) async {
         let requestedGeneration = generation
         await withTaskGroup(of: Void.self) { tasks in
-            for load in serverSettings.values {
-                tasks.addTask { await self.refreshFeature(load, generation: requestedGeneration) }
+            for (group, load) in serverSettings {
+                tasks.addTask {
+                    if group == .webGUI {
+                        await self.refreshWebGUITheme(generation: requestedGeneration, manual: manual)
+                    } else {
+                        await self.refreshFeature(load, generation: requestedGeneration)
+                    }
+                }
             }
+        }
+    }
+
+    func refreshWebGUITheme() async {
+        await refreshWebGUITheme(generation: generation, manual: true)
+    }
+
+    private func refreshWebGUITheme(generation requestedGeneration: UUID, manual: Bool) async {
+        guard generation == requestedGeneration, !Task.isCancelled, let load = serverSettings[.webGUI] else { return }
+        guard manual, !isSavingWebGUITheme, webGUIThemeSaveIssue == .unconfirmed else {
+            await load.refresh(for: profile)
+            return
+        }
+        let recovery = UUID()
+        webGUIThemeRecovery = recovery
+        let fresh = await load.refresh(for: profile, superseding: true)
+        guard generation == requestedGeneration, webGUIThemeRecovery == recovery else { return }
+        webGUIThemeRecovery = nil
+        if !Task.isCancelled, case .webGUI(_?) = fresh?.content {
+            webGUIThemeSaveIssue = nil
         }
     }
 
@@ -280,6 +387,12 @@ final class FunraidState {
         power.reset()
         systemLog.reset()
         bootDevices.reset()
+        webGUIThemeTask?.cancel()
+        webGUIThemeTask = nil
+        webGUIThemeRecovery = nil
+        webGUIThemeDraft = nil
+        webGUIThemeSaveIssue = nil
+        savedWebGUIThemeNeedsReload = false
         serverSettings.values.forEach { $0.reset() }
         remoteAccess.reset()
         dockerIcons.reset()
