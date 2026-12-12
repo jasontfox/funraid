@@ -2,7 +2,7 @@
 
 **Author** @jasontfox
 
-**Status** Reviewed for Funraid v0.17.0.
+**Status** Release held after live verification coincided with a Docker service restart.
 
 ## Overview
 
@@ -51,6 +51,12 @@ Require the exact name and description in the acknowledgment. After acknowledgme
 ## Evidence
 
 The Unraid 7.4.0 and 7.4.1 tagged schema and identity resolver and service files match. On the authorized Unraid 7.4.1 server, the viewer key read Identity and array state, which was `STARTED`. Name, description, and model were present as strings. A mutation sent with a deliberately invalid hostname returned HTTP 200 and field-level `FORBIDDEN`. Neither probe changed server state. Scoped successful writes and immediate readback remain release checks. [Discovery](funraid-write-capabilities-discovery.md)
+
+### Live release check on Unraid 7.4.1
+
+The two scoped description-save attempts coincided with Docker stop/start cycles at 6:26 PM and 6:30 PM EST on December 12, 2026. Both interrupted the verification runner. The API resolver sends the broader `changeNames=Apply` Identification request through `emcmd`, even when the hostname and model are preserved. The timing and shared handler make the description update the likely trigger. The exact internal restart condition still needs verification on an isolated Unraid host.
+
+Read-only checks after the interruptions confirmed the original name, description, and model and a `STARTED` array. Docker reported five running and two exited containers. Both temporary API keys were revoked. The save, clear, and restore round trip was interrupted before it could be verified. Hold publication of the write feature until the restart behavior is understood and the release scope is decided.
 
 ## Detailed Implementation Plan
 
