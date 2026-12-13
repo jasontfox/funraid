@@ -16,6 +16,10 @@ Open **Docker** to see the server's containers, including stopped containers, wi
 
 If Docker reports a permission error, create a replacement key in Unraid under **Settings → Management Access → API Keys**. Grant Docker, Array, and Vars read access (`DOCKER:READ_ANY`, `ARRAY:READ_ANY`, and `VARS:READ_ANY`). In Funraid, open **Connection Settings**, enter the key in **New API key**, and tap **Save connection**.
 
+Tap a container to see its details, start or stop it, and update it when Unraid reports an available image. The **Update** activity sheet shows the request and the result of checking for a changed image. If Funraid cannot confirm the update, check the container in the Unraid WebGUI before retrying. **Open Web UI** opens the container's reported address in your browser when available. The address may require LAN access or a Tailscale subnet route.
+
+Start, Stop, and Update also require Docker update access (`DOCKER:UPDATE_ANY`). Add this grant and Docker read access (`DOCKER:READ_ANY`) to a replacement key with the permissions you already use, then save it in **Connection Settings**. Live Docker actions were verified on Unraid 7.4.1.
+
 Open **Shares** to see share names and the available space reported by Unraid. Shares backed by the same storage can show the same free space. Pull to refresh the list. To resolve a Shares permission error, save a replacement key in **Connection Settings** with Shares read access (`SHARE:READ_ANY`) and your existing permissions.
 
 Open **Plugins** to see installed Unraid OS plugin names from their manifest files. The screen uses the saved key and requires Configuration read access (`CONFIG:READ_ANY`).

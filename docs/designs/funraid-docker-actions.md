@@ -2,7 +2,7 @@
 
 **Author** @jasontfox
 
-**Status** Design reviewed for v0.19.0, build 21. Implementation and live release verification are pending.
+**Status** Implemented for v0.19.0, build 21. Docker writes were verified on Unraid 7.4.1.
 
 ## Problem and scope
 
@@ -77,10 +77,30 @@ Measure cold pull and recreation against the 300-second Update limits, and Start
 
 The cached tagged schemas and independently retrieved Docker mutation resolver, service, and container-field resolver match between Unraid API 4.37.11 and 4.37.12.
 
-On December 12, 2026, the approved viewer harness returned HTTP 200 and zero GraphQL errors for a metadata-only Docker list read on the previously identified Unraid 7.4.1 host. Seven rows had image IDs and absolute HTTP or HTTPS Web UI links with a host and no embedded credentials. Zero rows were eligible for Update. Earlier viewer tests validated the three GraphQL signatures with execution skipped. This confirms response shape and eligibility inputs. Test mutations, duration, WebGUI progress comparison, browser reachability, recovery, and minimum-version key provisioning remain release verification tasks. No Docker mutations or browser task subscriptions were sent during this discovery. [Prior live evidence](funraid-write-capabilities-discovery.md#live-evidence)
+On December 12, 2026, the approved viewer harness returned HTTP 200 and zero GraphQL errors for a metadata-only Docker list read on the previously identified Unraid 7.4.1 host. Seven rows had image IDs and absolute HTTP or HTTPS Web UI links with a host and no embedded credentials. Zero rows were eligible for Update. Earlier viewer tests validated the three GraphQL signatures with execution skipped. This confirms response shape and eligibility inputs. The discovery harness only read metadata and validated signatures. See the release verification results below for the subsequent write trials. [Prior live evidence](funraid-write-capabilities-discovery.md#live-evidence)
 
 ### Update console evidence
 
 The WebGUI Docker action enqueues a browser task, receives a task ID, streams that task’s Nchan channel, and replays captured output using byte offsets on reconnect. Its task command uses the WebGUI session and CSRF path. The GraphQL update runs the same script directly outside that queue. The script publishes Docker progress to the shared Docker channel, where the capture hook attributes messages to the current WebGUI task by task type. The mutation creates and returns no WebGUI task ID. The shared messages and completion marker cannot identify a single GraphQL update, and another publisher can produce indistinguishable messages. The WebGUI channel and task log have no documented support for authenticating or correlating a GraphQL update with the saved API key. [WebGUI task creation](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix/include/DefaultPageLayout/HeadInlineJS.php#L181-L206) · [Browser subscribers](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix/include/DefaultPageLayout/BodyInlineJS.php#L97-L160) · [Task log replay](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix/include/TaskCommand.php#L84-L108) · [Task capture](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix/include/TaskQueue.php#L234-L266) · [Nginx routes](https://github.com/unraid/webgui/blob/7.4.1/etc/rc.d/rc.nginx)
 
 The tagged GraphQL schemas expose Docker runtime logs and stats and a general log-file subscription. Runtime logs are produced by a container process. They give no correlation, progress or replay for the updater. The graph also has a plugin-install subscription with an operation ID specifically for plugin installs. There is no supported authenticated, ordered per-update console for this release. The update script can emit a missing-template or pull failure, continue, and emit the end marker. The service can then return the unchanged original container. This is why the app compares image IDs independently of the WebGUI output and API acknowledgment. [Tagged schema](https://github.com/unraid/api/blob/v4.37.12/api/generated-schema.graphql) · [Tagged Docker update script](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix.docker.manager/scripts/update_container) · [Docker update service](https://github.com/unraid/api/blob/v4.37.12/api/src/unraid-api/graph/resolvers/docker/docker.service.ts)
+
+
+### Release verification results
+
+App commit `1eae892a0746d234a56b426d4830f42e4d1321db` passed 141 tests on each of iOS 26.5 and iOS 27.2, including 29 Docker tests, and built unsigned for a generic iOS device in Release. Simulator checks with fixtures covered named confirmations, browser rejection, pending and successful updates, timeout with an unconfirmed result and the manual WebGUI retry gate, navigation to a replacement container, and maximum Dynamic Type.
+
+On Unraid 7.4.1 with API `4.37.12+023a3ca0`, the viewer key received field-level `FORBIDDEN`. The temporary role-free key used only `DOCKER:READ_ANY` and `DOCKER:UPDATE_ANY`. Inventory reads completed in 0.322 seconds or less.
+
+| Trial | Time | Verified result |
+| --- | --- | --- |
+| Stop | 12.905 s | Same container ID and image, with the requested stopped state. |
+| Start | 2.896 s | Same container ID and image, with the requested running state. |
+| Update while running | 21.723 s | Response and fresh inventory agreed on replacement ID, primary name, and newer image ID. The replacement was running. |
+| Update while stopped | 6.840 s | Response and fresh inventory agreed on replacement ID, primary name, and newer image ID. GraphQL reported `EXITED` and Docker Engine reported `created`. |
+
+The stopped-trial wrapper hit a cross-layer normalization assertion after verifying state. Read-only SSH inspection corroborated the intended stopped result, and a dedicated restore followed. The native update script can leave a null update indicator even when the new image is independently verified.
+
+The final native fixture reset and routine digest refresh verified the old image, `RUNNING` state, Docker Manager ownership, update availability, and Autostart off. The seven unrelated containers retained their runtime states and images, and the array state stayed the same. The temporary key was revoked and its absence verified.
+
+The live trials did not deliberately disconnect or fail an update, exercise the browser's WebGUI progress, check physical iPhone browser reachability over LAN or Tailscale, or provision a scoped key on Unraid 7.4.0. Compatibility evidence for 7.4.0 comes from the tagged API schema and implementation comparison. The write trials apply to 7.4.1.
