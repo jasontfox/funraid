@@ -1,0 +1,11 @@
+# Consolidated Docker Actions Design Review
+
+The design for v0.19.0, build 21 is reviewed. Implementation and live release verification remain pending. An authorized disposable Docker target is still needed for live writes.
+
+| Stage | Report | Design resolution |
+| --- | --- | --- |
+| 5 | [Initial zoom out](zoom_out_report.md) | Nits addressed in [Problem and scope](../../funraid-docker-actions.md#problem-and-scope), [Evaluated options](../../funraid-docker-actions.md#evaluated-options), [Detailed Implementation Plan](../../funraid-docker-actions.md#detailed-implementation-plan), [Live release verification](../../funraid-docker-actions.md#live-release-verification), and [Update console evidence](../../funraid-docker-actions.md#update-console-evidence). |
+| 6 | [Comprehension](comprehension_report.md) | Clarified the major eligibility rule in [Container details](../../funraid-docker-actions.md#container-details) and the fixture count nit in [Discovery evidence](../../funraid-docker-actions.md#discovery-evidence). |
+| 7 | [Critic](critic_report.md) | Addressed major eligibility, cache, and alternatives findings in [Container details](../../funraid-docker-actions.md#container-details), [API and target identity](../../funraid-docker-actions.md#api-and-target-identity), and [Evaluated options](../../funraid-docker-actions.md#evaluated-options). Addressed scope and outcome-handling nits in [Problem and scope](../../funraid-docker-actions.md#problem-and-scope), [API and target identity](../../funraid-docker-actions.md#api-and-target-identity), and [Results and recovery](../../funraid-docker-actions.md#results-and-recovery). |
+| 8 | [Intermediate zoom out](intermediate_zoom_out_report.md) | No actionable findings. |
+| 9 | [Implementation readiness](implementation_readiness_report.md) | Closed major findings on timeout policy and release acceptance, and nits on deterministic coverage and fixture instructions, in [Detailed Implementation Plan](../../funraid-docker-actions.md#detailed-implementation-plan), [Implementation checkpoints](../../funraid-docker-actions.md#implementation-checkpoints), and [Live release verification](../../funraid-docker-actions.md#live-release-verification). |

@@ -13,6 +13,12 @@ struct DockerView: View {
             if let error = state.dockerError {
                 errorSection(error)
             }
+            if state.selectedDockerID == nil, let activity = state.dockerActivity, activity.action != .update {
+                Section {
+                    DockerActivityContent(activity: activity) { editingConnection = true }
+                }
+                .listRowBackground(Color.mochaSurface)
+            }
 
             if let reading = state.dockerReading {
                 Section {
@@ -24,7 +30,20 @@ struct DockerView: View {
                         Text("No Docker containers found")
                     }
                     ForEach(reading.containers) { container in
-                        containerRow(container)
+                        Button {
+                            state.selectDockerContainer(container.id)
+                        } label: {
+                            HStack {
+                                containerRow(container)
+                                Image(systemName: "chevron.right")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.secondary)
+                                    .accessibilityHidden(true)
+                            }
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
                     }
                 }
                 .listRowBackground(Color.mochaSurface)
@@ -35,6 +54,12 @@ struct DockerView: View {
         .background(Color.mochaBase)
         .navigationTitle("Docker")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(isPresented: Binding(
+            get: { state.selectedDockerID != nil },
+            set: { if !$0 { state.selectDockerContainer(nil) } }
+        )) {
+            DockerDetailView(state: state) { editingConnection = true }
+        }
         .refreshable { await state.refreshDocker() }
         .task(id: state.generation) { await state.refreshDocker() }
         .overlay {
@@ -55,13 +80,29 @@ struct DockerView: View {
                 .disabled(state.isLoadingDocker)
             }
         }
-        .sheet(isPresented: $editingConnection) {
-            NavigationStack {
-                ConnectionView(state: state, editing: true) {
+        .onChange(of: state.generation) { editingConnection = false }
+        .sheet(isPresented: Binding(
+            get: { editingConnection || state.dockerActivity?.action == .update },
+            set: { presented in
+                if !presented {
                     editingConnection = false
+                    state.dismissDockerActivity()
                 }
-                .navigationTitle("Connection")
-                .navigationBarTitleDisplayMode(.inline)
+            }
+        )) {
+            NavigationStack {
+                if editingConnection {
+                    ConnectionView(state: state, editing: true) {
+                        editingConnection = false
+                    }
+                    .navigationTitle("Connection")
+                    .navigationBarTitleDisplayMode(.inline)
+                } else if let activity = state.dockerActivity {
+                    DockerUpdateSheet(activity: activity, done: state.dismissDockerActivity) {
+                        editingConnection = true
+                        state.dismissDockerActivity()
+                    }
+                }
             }
         }
     }
@@ -78,7 +119,7 @@ struct DockerView: View {
                     .foregroundStyle(Color.mochaWarning)
             }
             if permissionRequired {
-                Text("In Unraid, open Settings → Management Access → API Keys. Create a key with Docker read access and your existing permissions, including Array and Vars read access. Enter it under New API key and tap Save connection.")
+                Text(dockerGrantInstructions(write: false))
                     .font(.footnote)
             }
             if permissionRequired || rejectedKey {
@@ -115,7 +156,6 @@ struct DockerView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
         }
-        .listRowInsets(EdgeInsets(top: 7, leading: 12, bottom: 7, trailing: 12))
     }
 
     @ViewBuilder
@@ -162,6 +202,307 @@ struct DockerView: View {
                     .accessibilityHidden(true)
             }
     }
+}
+
+private struct DockerDetailView: View {
+    private enum Prompt {
+        case action(DockerActionConfirmation)
+        case updateCheck(DockerContainer)
+
+        var title: String {
+            switch self {
+            case let .action(confirmation): "\(confirmation.action.rawValue) \(confirmation.container.name)?"
+            case .updateCheck: "Did you check the previous update in the WebGUI?"
+            }
+        }
+    }
+
+    let state: FunraidState
+    let openConnection: () -> Void
+    @Environment(\.openURL) private var openURL
+    @State private var prompt: Prompt?
+    @State private var showingConfirmation = false
+    @State private var rejectedURL: URL?
+
+    var body: some View {
+        List {
+            if let activity = state.dockerActivity, activity.action != .update,
+               activity.container.id == state.selectedDockerID {
+                Section {
+                    DockerActivityContent(activity: activity, openConnection: openConnection)
+                }
+                .listRowBackground(Color.mochaSurface)
+            }
+
+            if state.dockerError != nil, let reading = state.dockerReading {
+                Section {
+                    Text("Stale · Last updated \(reading.fetchedAt.formatted(.dateTime.month().day().hour().minute()))")
+                        .foregroundStyle(Color.mochaWarning)
+                    Button("Refresh Docker") { Task { await state.refreshDocker() } }
+                        .disabled(state.isLoadingDocker)
+                }
+                .listRowBackground(Color.mochaSurface)
+            }
+
+            if let container = state.selectedDockerContainer {
+                Section {
+                    LabeledValueRow("Name", value: container.name)
+                    LabeledValueRow("Container state") {
+                        Text(container.state.rawValue).foregroundStyle(container.state.statusColor)
+                    }
+                    LabeledValueRow("Update status") {
+                        Text(container.update.rawValue)
+                            .foregroundStyle(container.update == .available ? Color.mochaWarning : Color.mochaText)
+                    }
+                    LabeledValueRow("Autostart", value: container.autostart.rawValue)
+                }
+                .listRowBackground(Color.mochaSurface)
+
+                Section("Actions") {
+                    actions(for: container)
+                    if let url = container.webUIURL {
+                        Button("Open Web UI", systemImage: "safari") {
+                            rejectedURL = nil
+                            openURL(url) { accepted in
+                                if !accepted { rejectedURL = url }
+                            }
+                        }
+                        if rejectedURL == url {
+                            Text("The system couldn’t open this Web UI link.")
+                                .foregroundStyle(Color.mochaWarning)
+                        }
+                    } else {
+                        Text("Web UI unavailable")
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .listRowBackground(Color.mochaSurface)
+            } else {
+                Section {
+                    Label("Container unavailable", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.mochaWarning)
+                    Button("Back to Docker") { state.selectDockerContainer(nil) }
+                }
+                .listRowBackground(Color.mochaSurface)
+            }
+        }
+        .foregroundStyle(Color.mochaText)
+        .scrollContentBackground(.hidden)
+        .background(Color.mochaBase)
+        .navigationTitle("Container")
+        .navigationBarTitleDisplayMode(.inline)
+        .refreshable { await state.refreshDocker() }
+        .confirmationDialog(
+            prompt?.title ?? "Confirm Docker action",
+            isPresented: $showingConfirmation, titleVisibility: .visible, presenting: prompt
+        ) { prompt in
+            switch prompt {
+            case let .action(confirmation):
+                Button(confirmation.action.rawValue, role: confirmation.action == .stop ? .destructive : nil) {
+                    state.beginDockerAction(confirmation)
+                }
+            case let .updateCheck(container):
+                Button("I checked the WebGUI") { state.acknowledgeDockerUpdateCheck(container) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { prompt in
+            if case let .updateCheck(container) = prompt {
+                Text("Check that the previous update for \(container.name) has finished before trying again.")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func actions(for container: DockerContainer) -> some View {
+        switch container.state {
+        case .stopped: actionButton(.start, for: container)
+        case .running: actionButton(.stop, for: container)
+        case .paused: Text("Start and Stop are unavailable while paused.").foregroundStyle(.secondary)
+        case .unknown: Text("Start and Stop require a known container state.").foregroundStyle(.secondary)
+        }
+
+        if DockerAction.update.isEligible(container) {
+            actionButton(.update, for: container)
+            if state.dockerUpdateNeedsCheck(container) {
+                Text("Check the previous update in Unraid’s WebGUI before updating again.")
+                    .foregroundStyle(.secondary)
+                Button("Confirm WebGUI Check") {
+                    prompt = .updateCheck(container)
+                    showingConfirmation = true
+                }
+                    .disabled(state.dockerError != nil || state.isLoadingDocker || state.dockerActivity?.phase.isPending == true)
+            }
+        } else if container.update != .current {
+            Text(updateUnavailable(for: container))
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    private func actionButton(_ action: DockerAction, for container: DockerContainer) -> some View {
+        let candidate = state.dockerConfirmation(for: action, container: container)
+        return Button(action.rawValue, role: action == .stop ? .destructive : nil) {
+            guard let candidate else { return }
+            if action == .start {
+                state.beginDockerAction(candidate)
+            } else {
+                prompt = .action(candidate)
+                showingConfirmation = true
+            }
+        }
+        .disabled(candidate == nil)
+    }
+
+    private func updateUnavailable(for container: DockerContainer) -> String {
+        if container.isOrphaned == true { return "Update is unavailable for orphaned containers." }
+        if container.state == .paused { return "Update is unavailable while paused." }
+        if container.update == .unknown { return "Update status is unavailable." }
+        return "Update requires a known container state, primary name, image, and orphan status."
+    }
+}
+
+private struct DockerUpdateSheet: View {
+    let activity: DockerActionActivity
+    let done: () -> Void
+    let openConnection: () -> Void
+
+    var body: some View {
+        List {
+            Section {
+                Text(activity.container.name)
+                    .font(.headline)
+                    .accessibilityAddTraits(.isHeader)
+                DockerActivityContent(activity: activity, openConnection: openConnection)
+            }
+            .listRowBackground(Color.mochaSurface)
+        }
+        .foregroundStyle(Color.mochaText)
+        .scrollContentBackground(.hidden)
+        .background(Color.mochaBase)
+        .navigationTitle("Update Container")
+        .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(activity.phase.isPending)
+        .toolbar {
+            if !activity.phase.isPending {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done", action: done)
+                }
+            }
+        }
+    }
+}
+
+private struct DockerActivityContent: View {
+    let activity: DockerActionActivity
+    let openConnection: () -> Void
+
+    var body: some View {
+        Group {
+            if let progressLabel {
+                ProgressView {
+                    Text(activity.action == .update ? progressLabel : "\(progressLabel) · \(activity.container.name)")
+                }
+                .accessibilityLabel(accessibilityProgressLabel(progressLabel))
+            } else if case let .result(result) = activity.phase {
+                resultContent(result)
+            }
+        }
+        .onChange(of: activity.phase) {
+            if let progressLabel {
+                AccessibilityNotification.Announcement(accessibilityProgressLabel(progressLabel)).post()
+            } else if case let .result(result) = activity.phase {
+                AccessibilityNotification.Announcement(resultMessage(result)).post()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func resultContent(_ result: DockerActionActivity.Result) -> some View {
+        Label(resultMessage(result), systemImage: resultIcon(result))
+            .foregroundStyle(isConfirmed(result) ? Color.mochaGreen : Color.mochaWarning)
+        if result == .writePermissionRequired {
+            Text(dockerGrantInstructions(write: true))
+                .font(.footnote)
+        }
+        if result == .readPermissionRequired || result == .unconfirmed(.refreshDenied) {
+            Text(dockerGrantInstructions(write: false))
+                .font(.footnote)
+        }
+        if [.rejectedKey, .writePermissionRequired, .readPermissionRequired,
+            .unconfirmed(.refreshRejectedKey), .unconfirmed(.refreshDenied)].contains(result) {
+            Button("Connection Settings", action: openConnection)
+        }
+    }
+
+    private var progressLabel: String? {
+        switch activity.phase {
+        case .checkingContainer: "Checking container"
+        case .writing: writingLabel
+        case .checkingResult: "Checking result"
+        case .result: nil
+        }
+    }
+
+    private func accessibilityProgressLabel(_ phase: String) -> String {
+        "\(activity.action.rawValue) \(activity.container.name). \(phase)"
+    }
+
+    private var writingLabel: String {
+        switch activity.action {
+        case .start: "Starting"
+        case .stop: "Stopping"
+        case .update: "Updating"
+        }
+    }
+
+    private func isConfirmed(_ result: DockerActionActivity.Result) -> Bool {
+        if case .confirmed = result { return true }
+        return false
+    }
+
+    private func resultIcon(_ result: DockerActionActivity.Result) -> String {
+        isConfirmed(result) ? "checkmark.circle" : "exclamationmark.triangle"
+    }
+
+    private func resultMessage(_ result: DockerActionActivity.Result) -> String {
+        let action = activity.action.rawValue
+        let name = activity.container.name
+        switch result {
+        case .changedBeforeDispatch:
+            return "\(action) request canceled. The container or inventory changed. Review the current details."
+        case .preflightFailed:
+            return "\(action) request canceled. Container refresh failed."
+        case .rejectedKey:
+            return "Unraid rejected the saved API key."
+        case .readPermissionRequired:
+            return "Docker read permission is required to check \(name) before requesting \(action.lowercased())."
+        case .writePermissionRequired:
+            return "Docker write permission is required to request \(action.lowercased()) for \(name)."
+        case let .confirmed(state):
+            if activity.action == .update {
+                if state != activity.container.state {
+                    return "Image updated for \(name). Container state changed from \(activity.container.state.rawValue) to \(state.rawValue)."
+                }
+                return "Image updated for \(name). Container state is \(state.rawValue)."
+            }
+            return "\(name) is \(state.rawValue.lowercased())."
+        case let .unconfirmed(observation):
+            let prefix = "\(action) for \(name) couldn’t be confirmed."
+            switch observation {
+            case .refreshFailed: return "\(prefix) Container refresh failed."
+            case .refreshRejectedKey: return "\(prefix) Unraid rejected the saved API key during refresh."
+            case .refreshDenied: return "\(prefix) Docker read permission is required to refresh."
+            case .targetMissing: return "\(prefix) The refreshed inventory has no matching container."
+            case let .found(state, update, replacement):
+                let subject = replacement ? "A container with the same name" : "The refreshed container"
+                return "\(prefix) \(subject) shows \(state.rawValue) with update status \(update.rawValue)."
+            }
+        }
+    }
+}
+
+private func dockerGrantInstructions(write: Bool) -> String {
+    let grant = write ? "Docker write access (DOCKER:UPDATE_ANY)" : "Docker read access (DOCKER:READ_ANY)"
+    return "In Unraid, open Settings → Management Access → API Keys. Create a key with \(grant) and your existing permissions, including Docker, Array, and Vars read access. Enter it under New API key and tap Save connection."
 }
 
 private extension DockerContainer.State {
