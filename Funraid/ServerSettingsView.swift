@@ -18,11 +18,11 @@ struct ServerSettingsView: View {
         .navigationTitle("Server Settings")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: state.generation) { await state.refreshServerSettings() }
-        .refreshable { await state.refreshServerSettings() }
+        .refreshable { await state.refreshServerSettings(manual: true) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Button {
-                    Task { await state.refreshServerSettings() }
+                    Task { await state.refreshServerSettings(manual: true) }
                 } label: {
                     Image(systemName: "arrow.clockwise")
                         .accessibilityLabel("Refresh Server Settings")
@@ -54,14 +54,78 @@ struct ServerSettingsView: View {
                     Label(ServerSettingsReadError.permissionRequired(group).localizedDescription,
                           systemImage: "exclamationmark.triangle")
                         .foregroundStyle(Color.mochaWarning)
-                    permissionInstructions(group)
+                    permissionInstructions(group.permission)
                     Button("Connection Settings") { editingConnection = true }
                 }
             } else if load.error == nil {
                 ProgressView("Loading")
             }
+            if group == .webGUI {
+                webGUIThemeControls(load)
+            }
         }
         .listRowBackground(Color.mochaSurface)
+    }
+
+    @ViewBuilder
+    private func webGUIThemeControls(_ load: FeatureLoad<ServerSettingsReading>) -> some View {
+        if load.reading == nil, load.error != nil {
+            LabeledValueRow("Theme", value: "Unavailable")
+        }
+
+        let selection = Binding<WebGUITheme?> {
+            state.webGUIThemeDraft ?? state.confirmedWebGUITheme
+        } set: { theme in
+            if let theme { state.selectWebGUITheme(theme) }
+        }
+        Picker("New Theme", selection: selection) {
+            if selection.wrappedValue == nil {
+                Text("Unavailable").tag(nil as WebGUITheme?)
+            }
+            ForEach(WebGUITheme.allCases, id: \.self) { theme in
+                Text(theme.title).tag(Optional(theme))
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(state.isSavingWebGUITheme || state.confirmedWebGUITheme == nil)
+
+        if state.isSavingWebGUITheme {
+            ProgressView("Saving Theme")
+        } else {
+            Button("Save Theme") { state.saveWebGUITheme() }
+                .disabled(!state.canSaveWebGUITheme)
+        }
+        if let issue = state.webGUIThemeSaveIssue {
+            webGUIThemeIssueRows(issue)
+        }
+        if load.error == nil, !state.isSavingWebGUITheme,
+           state.webGUIThemeSaveIssue == .unconfirmed ||
+                (state.webGUIThemeDraft != nil && state.confirmedWebGUITheme == nil) {
+            Button("Refresh Theme") { Task { await state.refreshWebGUITheme() } }
+                .disabled(load.isLoading)
+        }
+        if state.savedWebGUIThemeNeedsReload {
+            Text("Theme saved. Reload the Unraid WebGUI to see the change.")
+                .font(.footnote)
+        }
+    }
+
+    @ViewBuilder
+    private func webGUIThemeIssueRows(_ issue: WebGUIThemeSaveIssue) -> some View {
+        let message: LocalizedStringKey = switch issue {
+        case .changedOnServer: "The theme changed on the server. Review the current theme before saving again."
+        case .permissionRequired: "The saved key lacks CUSTOMIZATIONS:UPDATE_ANY"
+        case .rejectedKey: "Unraid rejected the saved API key"
+        case .unconfirmed: "The theme change could not be confirmed. Refresh before trying to save again."
+        }
+        Label(message, systemImage: "exclamationmark.triangle")
+            .foregroundStyle(Color.mochaWarning)
+        if issue == .permissionRequired {
+            permissionInstructions(WebGUIThemeSaveIssue.permission)
+        }
+        if issue == .permissionRequired || issue == .rejectedKey {
+            Button("Connection Settings") { editingConnection = true }
+        }
     }
 
     @ViewBuilder
@@ -85,6 +149,8 @@ struct ServerSettingsView: View {
             LabeledValueRow("Time synchronization", value: sync.map { $0 ? "Enabled" : "Disabled" } ?? "Unavailable")
             Text("Unraid may supply defaults for time settings.")
                 .font(.footnote)
+        case .webGUI(let theme):
+            LabeledValueRow("Theme", value: theme?.title ?? "Unavailable")
         case .roles(let roles):
             if roles.isEmpty {
                 Text("No API roles reported")
@@ -112,18 +178,26 @@ struct ServerSettingsView: View {
                 .foregroundStyle(Color.mochaWarning)
         }
         if permissionRequired {
-            permissionInstructions(group)
+            permissionInstructions(group.permission)
         }
         if permissionRequired || rejectedKey {
             Button("Connection Settings") { editingConnection = true }
         } else {
-            Button("Retry") { Task { await load.refresh(for: state.profile) } }
-                .disabled(load.isLoading)
+            Button("Retry") {
+                Task {
+                    if group == .webGUI {
+                        await state.refreshWebGUITheme()
+                    } else {
+                        await load.refresh(for: state.profile)
+                    }
+                }
+            }
+            .disabled(load.isLoading)
         }
     }
 
-    private func permissionInstructions(_ group: ServerSettingsGroup) -> some View {
-        Text("In Unraid, open Settings → Management Access → API Keys. Create a key with \(group.permission) and your existing grants. Enter it under New API key and tap Save connection.")
+    private func permissionInstructions(_ permission: String) -> some View {
+        Text("In Unraid, open Settings → Management Access → API Keys. Create a key with \(permission) and your existing grants. Enter it under New API key and tap Save connection.")
             .font(.footnote)
     }
 
