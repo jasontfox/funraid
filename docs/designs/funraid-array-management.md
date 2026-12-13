@@ -1,6 +1,6 @@
 # Funraid array management
 
-Design draft for review. Proposed release v0.20.0, build 22.
+Reviewed through Stage 8. Proposed release v0.20.0, build 22. Stage 9 Implementation Readiness review is pending on the [implementation plan](funraid-array-management-implementation-plan.md). [Stage 8 report](reviews/funraid-array-management/intermediate_zoom_out_report.md)
 
 ## Goal and scope
 
