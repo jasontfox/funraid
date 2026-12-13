@@ -1,6 +1,6 @@
 # Funraid feature iteration plan
 
-Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.18.0, with Server Overview, array and parity status, attached drives, Docker inventory, Shares, Plugins, Virtual Machines, Storage Detail, Parity History, Notifications, Network and Services, Power, System Log, Boot Devices, Server Settings, WebGUI theme controls, and Remote Access. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
+Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.19.0, with Server Overview, array and parity status, attached drives, Docker inventory and container actions, Shares, Plugins, Virtual Machines, Storage Detail, Parity History, Notifications, Network and Services, Power, System Log, Boot Devices, Server Settings, WebGUI theme controls, and Remote Access. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
 
 ## Read-only roadmap
 
@@ -33,6 +33,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 **Server identity (v0.17.0).** View the server name, description, and model in **Server Settings → Identity**. [Server identity design and live findings](designs/funraid-server-description.md)
 
 **WebGUI theme (v0.18.0).** View and change the theme in **Server Settings → WebGUI**. [WebGUI theme design and verification](designs/funraid-webgui-theme.md#verification-evidence)
+
+**Docker actions (v0.19.0).** Start, stop, and update eligible containers, verify the new image after an update, and open the reported Web UI in a browser. Live writes were verified on Unraid 7.4.1. [Docker actions design and verification](designs/funraid-docker-actions.md#release-verification-results)
 
 ## Iteration loop
 
