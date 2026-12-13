@@ -40,6 +40,12 @@ final class FunraidState {
     private let store = ServerProfileStore()
     private let client: UnraidClient
     private let docker: FeatureLoad<DockerReading>
+    private let dockerWriter: @Sendable (DockerAction, String, ServerProfile) async throws -> DockerAcknowledgment
+    private var dockerActionTask: Task<Void, Never>?
+    private var uncheckedDockerUpdates: [DockerUpdateRecovery] = []
+    private var dockerReplacementName: String?
+    private(set) var selectedDockerID: String?
+    private(set) var dockerActivity: DockerActionActivity?
     private let overview: FeatureLoad<ServerOverviewReading>
     private let shares: FeatureLoad<SharesReading>
     private let plugins: FeatureLoad<PluginsReading>
@@ -97,6 +103,7 @@ final class FunraidState {
         pluginsReader: (@Sendable (ServerProfile) async throws -> PluginsReading)? = nil,
         virtualMachinesReader: (@Sendable (ServerProfile) async throws -> VirtualMachinesReading)? = nil,
         dockerReader: (@Sendable (ServerProfile) async throws -> DockerReading)? = nil,
+        dockerWriter: (@Sendable (DockerAction, String, ServerProfile) async throws -> DockerAcknowledgment)? = nil,
         storageDetailReader: (@Sendable (ServerProfile) async throws -> StorageDetailReading)? = nil,
         parityHistoryReader: (@Sendable (ServerProfile) async throws -> ParityHistoryReading)? = nil,
         notificationsReader: (@Sendable (ServerProfile) async throws -> NotificationsReading)? = nil,
@@ -113,6 +120,7 @@ final class FunraidState {
         let client = UnraidClient()
         self.client = client
         docker = FeatureLoad(read: dockerReader ?? { try await client.dockerContainers(for: $0) })
+        self.dockerWriter = dockerWriter ?? { try await client.performDockerAction($0, id: $1, for: $2) }
         overview = FeatureLoad(read: overviewReader ?? { try await client.serverOverview(for: $0) })
         shares = FeatureLoad(read: sharesReader ?? { try await client.shares(for: $0) })
         plugins = FeatureLoad(read: pluginsReader ?? { try await client.installedPlugins(for: $0) })
@@ -192,6 +200,149 @@ final class FunraidState {
 
     func refreshDocker() async {
         await docker.refresh(for: profile)
+    }
+
+    var selectedDockerContainer: DockerContainer? {
+        dockerReading?.containers.first {
+            $0.id == selectedDockerID && (dockerReplacementName == nil || $0.primaryName == dockerReplacementName)
+        }
+    }
+
+    func selectDockerContainer(_ id: String?) {
+        selectedDockerID = id
+        dockerReplacementName = nil
+        if dockerActivity?.phase.isPending == false, dockerActivity?.action != .update {
+            dockerActivity = nil
+        }
+    }
+
+    func dockerUpdateNeedsCheck(_ container: DockerContainer) -> Bool {
+        uncheckedDockerUpdates.contains { $0.matches(container) }
+    }
+
+    func acknowledgeDockerUpdateCheck(_ container: DockerContainer) {
+        guard dockerReadingIsUsable, selectedDockerContainer == container else { return }
+        uncheckedDockerUpdates.removeAll { $0.matches(container) }
+    }
+
+    private var dockerReadingIsUsable: Bool {
+        profile != nil && dockerError == nil && !isLoadingDocker && dockerActivity?.phase.isPending != true
+    }
+
+    func dockerConfirmation(for action: DockerAction, container: DockerContainer) -> DockerActionConfirmation? {
+        guard dockerReadingIsUsable, let reading = dockerReading, selectedDockerContainer == container,
+              action.isEligible(container), action != .update || !dockerUpdateNeedsCheck(container) else { return nil }
+        return DockerActionConfirmation(action: action, generation: generation, snapshot: reading, container: container)
+    }
+
+    @discardableResult
+    func beginDockerAction(_ confirmation: DockerActionConfirmation) -> Task<Void, Never>? {
+        guard confirmation.generation == generation,
+              dockerActivity?.phase.isPending != true, let profile else { return nil }
+        let action = confirmation.action
+        let container = confirmation.container
+        // Validate before starting the profile-owned task. No view task owns a dispatched write.
+        guard dockerConfirmation(for: action, container: container) == confirmation else {
+            dockerActivity = DockerActionActivity(action: action, container: container, phase: .result(.changedBeforeDispatch))
+            return nil
+        }
+        dockerActivity = DockerActionActivity(action: action, container: container, phase: .checkingContainer)
+        let task = Task {
+            await runDockerAction(confirmation, profile: profile)
+        }
+        dockerActionTask = task
+        return task
+    }
+
+    func dismissDockerActivity() {
+        if dockerActivity?.phase.isPending == false { dockerActivity = nil }
+    }
+
+    private func runDockerAction(_ confirmation: DockerActionConfirmation, profile: ServerProfile) async {
+        let action = confirmation.action
+        let container = confirmation.container
+        let requestedGeneration = confirmation.generation
+        defer { if generation == requestedGeneration { dockerActionTask = nil } }
+
+        let preflight = await docker.refresh(for: profile, superseding: true)
+        guard generation == requestedGeneration else { return }
+        guard let preflight else {
+            let issue: DockerActionActivity.Result
+            switch (dockerError as? UnraidError, dockerError as? DockerReadError) {
+            case (.rejectedKey, _): issue = .rejectedKey
+            case (_, .permissionRequired): issue = .readPermissionRequired
+            default: issue = .preflightFailed
+            }
+            dockerActivity?.phase = .result(issue)
+            return
+        }
+        guard let target = preflight.containers.first(where: { $0.id == container.id }),
+              action.canDispatch(to: target, confirmed: container) else {
+            dockerActivity?.phase = .result(.changedBeforeDispatch)
+            return
+        }
+
+        dockerActivity?.phase = .writing
+        let receipt: DockerAcknowledgment?
+        do {
+            receipt = try await dockerWriter(action, target.id, profile)
+        } catch {
+            guard generation == requestedGeneration else { return }
+            switch (error as? UnraidError, error as? DockerActionError) {
+            case (.rejectedKey, _):
+                dockerActivity?.phase = .result(.rejectedKey)
+                return
+            case (_, .writePermissionRequired):
+                dockerActivity?.phase = .result(.writePermissionRequired)
+                return
+            default: receipt = nil
+            }
+        }
+        guard generation == requestedGeneration else { return }
+        dockerActivity?.phase = .checkingResult
+        let fresh = await docker.refresh(for: profile, superseding: true)
+        guard generation == requestedGeneration else { return }
+        dockerActivity?.phase = .result(dockerActionResult(action, target: target, receipt: receipt, fresh: fresh))
+    }
+
+    private func dockerActionResult(
+        _ action: DockerAction, target: DockerContainer, receipt: DockerAcknowledgment?, fresh: DockerReading?
+    ) -> DockerActionActivity.Result {
+        var acknowledged: DockerAcknowledgment?
+        var replacement: DockerContainer?
+        if action == .update, let receipt, let name = target.primaryName, receipt.primaryName == name {
+            acknowledged = receipt
+            replacement = fresh?.containers.first { $0.id == receipt.id && $0.primaryName == name }
+            if receipt.id != target.id, selectedDockerID == target.id {
+                selectedDockerID = receipt.id
+                dockerReplacementName = name
+            }
+            if let replacement, receipt.isComplete, let imageID = receipt.imageID,
+               imageID != target.imageID, replacement.imageID == imageID {
+                return .confirmed(observedState: replacement.state)
+            }
+        }
+        let original = fresh?.containers.first { $0.id == target.id }
+        if let expectedState = action.expectedState, let receipt, receipt.isComplete, receipt.id == target.id,
+           original?.state == expectedState {
+            return .confirmed(observedState: expectedState)
+        }
+
+        if action == .update, let name = target.primaryName {
+            var ids = Set([target.id])
+            if let acknowledged { ids.insert(acknowledged.id) }
+            uncheckedDockerUpdates.append(DockerUpdateRecovery(ids: ids, primaryName: name))
+        }
+        guard let fresh else {
+            if dockerError as? UnraidError == .rejectedKey { return .unconfirmed(.refreshRejectedKey) }
+            if dockerError as? DockerReadError == .permissionRequired { return .unconfirmed(.refreshDenied) }
+            return .unconfirmed(.refreshFailed)
+        }
+        let sameName = fresh.containers.filter { target.primaryName != nil && $0.primaryName == target.primaryName }
+        guard let observed = replacement ?? original ?? (sameName.count == 1 ? sameName.first : nil) else {
+            return .unconfirmed(.targetMissing)
+        }
+        return .unconfirmed(.found(state: observed.state, update: observed.update, replacement: observed.id != target.id))
     }
 
     func refreshServerOverview() async {
@@ -370,6 +521,12 @@ final class FunraidState {
 
     func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
+        dockerActionTask?.cancel()
+        dockerActionTask = nil
+        dockerActivity = nil
+        selectedDockerID = nil
+        dockerReplacementName = nil
+        uncheckedDockerUpdates.removeAll()
         docker.reset()
         overview.reset()
         shares.reset()
