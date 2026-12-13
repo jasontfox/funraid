@@ -2,7 +2,7 @@
 
 **Author** @jasontfox
 
-**Status** Reviewed. Implementation and live verification are pending for v0.18.0, build 20.
+**Status** Implemented and verified for v0.18.0, build 20.
 
 ## Overview
 
@@ -27,9 +27,9 @@ On Save, require a successful preflight read of a known theme matching the displ
 - Applying at picker selection would turn browsing choices into server writes.
 - Sending a request to the WebGUI settings page would depend on its browser session and form contract. The documented GraphQL mutation avoids that dependency.
 
-## API evidence and open verification
+## API evidence
 
-The cached API 4.37.11 and 4.37.12 schemas used for Unraid 7.4.0 and 7.4.1 expose the same query, mutation, and four enum values. Both tagged write resolvers delegate to the same inspected code that updates and reloads Dynamix configuration. Against the authorized Unraid 7.4.1 server, the viewer and admin keys returned the same known theme. Those probes read only. A live mutation and reload to verify the visual change remain release checks. [Write-capability discovery](funraid-write-capabilities-discovery.md)
+The cached API 4.37.11 and 4.37.12 schemas used for Unraid 7.4.0 and 7.4.1 expose the same query, mutation, and four enum values. Both tagged write resolvers delegate to the same inspected code that updates and reloads Dynamix configuration. Against the authorized Unraid 7.4.1 server, the viewer and admin keys returned the same known theme. [Write-capability discovery](funraid-write-capabilities-discovery.md)
 
 ## Detailed Implementation Plan
 
@@ -43,3 +43,9 @@ The cached API 4.37.11 and 4.37.12 schemas used for Unraid 7.4.0 and 7.4.1 expos
 Run both simulator suites and the Release build after the focused checkpoints pass. Perform live write verification on an isolated Unraid host or during an expressly authorized live test window. Use a scoped key with `DISPLAY:READ_ANY` and `CUSTOMIZATIONS:UPDATE_ANY`. Record the original theme, change it, compare a freshly loaded WebGUI with the API, and restore the original only if a fresh read still reports the temporary theme. Preserve a concurrent edit. In an otherwise quiet window, confirm the array and Docker container runtime states stay unchanged and check syslog for Docker service restarts. Verify viewer denial and revoke the temporary key. Record tagged compatibility, live reads, and the live mutation and continuity result separately.
 
 Release v0.18.0 build 20 after live verification. Track the signed physical iPhone install as an independent follow-up and verify the installed version and build without launching the app. [Review and release checkpoints](funraid-write-capabilities-implementation-plan.md#review-and-release-checkpoints)
+
+## Verification evidence
+
+- **Simulator and fixture checks.** The shared Funraid scheme passed 125 tests on iOS 26.5 and 125 on iOS 27.2 at implementation commit `88a9cf120f626fd4aaffbc579b76be81b85f41d1`. The fixture-based accessibility UI smoke check also passed.
+- **Live permission and theme checks on Unraid 7.4.1.** The viewer key received a denial at `customization.setTheme` and the original Gray theme stayed in place. A temporary key with `DISPLAY:READ_ANY` and `CUSTOMIZATIONS:UPDATE_ANY` changed Gray to Black. The mutation returned `name: black` and an independent `display.theme` read returned `black`. The visual confirmation wrapper timed out and exited nonzero just before the user confirmed Black in the freshly loaded WebGUI. A guard read still showed Black before restoration. The restore returned `name: gray`, an independent read returned `gray`, and final viewer and admin reads both confirmed Gray.
+- **Live continuity and cleanup.** The array and Docker container runtime snapshots matched before and after the change. Syslog showed no Docker service or daemon restart lines in the monitored interval. The temporary key was revoked and its absence was confirmed.
