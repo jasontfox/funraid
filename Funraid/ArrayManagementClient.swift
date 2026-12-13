@@ -101,23 +101,24 @@ private enum ArraySubmissionError: Error {
 }
 
 private struct ArrayMutationResponse: Decodable {
-    let data: [String: UnraidClient.Tolerant<Group>]?
+    let data: [String: Field<Group>]?
     let errors: [UnraidClient.GraphQLFailure]?
 
     func submission(for action: ArrayManagementAction, acceptsData: Bool) -> ArraySubmission {
         let path = action.mutationPath
         let failures = (errors ?? []).filter { $0.affects(path) || $0.path?.starts(with: path) == true }
-        let deniedOperation = failures.first { $0.path == path || $0.path == Array(path.prefix(1)) }
         let group = action.isArrayTransition ? "array" : "parityCheck"
         guard case let .field(field) = path.last else { return .ambiguous }
-        let payload = data?[group]?.value?[field]?.value
-        if payload == nil {
-            if deniedOperation?.code == "UNAUTHENTICATED" || failures.contains(where: {
-                $0.path == nil && $0.code == "UNAUTHENTICATED" && data == nil
-            }) {
+        let groupField = data?[group]
+        let operationField = groupField?.value?[field]
+        let payload = operationField?.value
+        if payload == nil, groupField?.isMalformed != true, operationField?.isMalformed != true,
+           failures.count == 1, let denial = failures.first {
+            let expectedPath = denial.path == path || denial.path == Array(path.prefix(1))
+            if denial.code == "UNAUTHENTICATED", expectedPath || (denial.path == nil && data == nil) {
                 return .rejectedKey
             }
-            if deniedOperation?.deniesAccess == true { return .writePermission }
+            if expectedPath, denial.deniesAccess { return .writePermission }
         }
         guard acceptsData, failures.isEmpty, let payload else { return .ambiguous }
         switch payload {
@@ -127,7 +128,18 @@ private struct ArrayMutationResponse: Decodable {
         }
     }
 
-    typealias Group = [String: UnraidClient.Tolerant<Payload>]
+    typealias Group = [String: Field<Payload>]
+
+    struct Field<Value: Decodable>: Decodable {
+        let value: Value?
+        let isMalformed: Bool
+
+        init(from decoder: any Decoder) throws {
+            let container = try decoder.singleValueContainer()
+            value = try? container.decode(Value.self)
+            isMalformed = value == nil && !container.decodeNil()
+        }
+    }
 
     enum Payload: Decodable {
         case state(String), history
@@ -152,6 +164,7 @@ private struct ArrayMutationResponse: Decodable {
 }
 
 struct ArrayActionConfirmation: Identifiable, Equatable, Sendable {
+    let id: UUID
     let origin: URL
     let generation: UUID
     let serverName: String
@@ -159,8 +172,6 @@ struct ArrayActionConfirmation: Identifiable, Equatable, Sendable {
     let action: ArrayManagementAction
     let fingerprint: ArrayActionFingerprint
     let observedAt: TimeInterval
-
-    var id: ArrayManagementAction { action }
 }
 
 struct ArrayActionActivity: Equatable, Sendable {
@@ -205,17 +216,14 @@ struct ArrayReadback {
     private(set) var consecutiveTransitions = 0
 
     mutating func observe(_ reading: DashboardReading?, at observedAt: Date) -> ArrayVerifiedResult? {
-        guard let evidence = reading?.array.management, evidence.mode != .unknown else {
+        guard let reading, reading.name == confirmation.serverName, reading.version == confirmation.serverVersion,
+              let evidence = reading.array.management, evidence.mode != .unknown else {
             consecutiveTransitions = 0
             return nil
         }
         let action = confirmation.action
         let baseline = confirmation.fingerprint
         if action.isArrayTransition {
-            guard reading?.version == confirmation.serverVersion else {
-                consecutiveTransitions = 0
-                return nil
-            }
             let destination: ArrayOperatingMode = action == .startArray ? .normal : .stopped
             if evidence.mode == destination, case .idle = evidence.work {
                 consecutiveTransitions += 1
@@ -224,8 +232,7 @@ struct ArrayReadback {
             }
             return consecutiveTransitions >= 2 ? .transitioned : nil
         }
-        guard evidence.mode == .normal, reading?.version == confirmation.serverVersion,
-              evidence.reconciledMembers == baseline.members,
+        guard evidence.mode == .normal, evidence.reconciledMembers == baseline.members,
               let prior = baseline.parity else { return nil }
 
         let active = evidence.activeRun(observedAt: observedAt)

@@ -46,6 +46,7 @@ final class FunraidState {
     private var arrayWriteTask: Task<Void, Never>?
     private var arrayWriter: UUID?
     private var arrayHasDispatched = false
+    private var pendingArrayConfirmation: UUID?
     private(set) var arrayActivity: ArrayActionActivity?
     private var arrayRecovery: ArrayRecovery?
     private let docker: FeatureLoad<DockerReading>
@@ -191,11 +192,12 @@ final class FunraidState {
         }
         guard arrayActivity?.phase.isPending != true else { return }
         let requestedGeneration = generation
+        let deadline = ArrayOperationDeadline(seconds: arrayRecovery == nil ? 15 : 5)
         let result = await readDashboard(
-            for: profile, generation: requestedGeneration, deadline: .init(seconds: 15), allowsFallback: true
+            for: profile, generation: requestedGeneration, deadline: deadline, allowsFallback: true
         )
         guard generation == requestedGeneration, !Task.isCancelled else { return }
-        await reconcileArray(after: result, for: profile, generation: requestedGeneration)
+        await reconcileArray(after: result, for: profile, generation: requestedGeneration, deadline: deadline)
     }
 
     func arrayEligibility(_ action: ArrayManagementAction) -> Result<ArrayActionFingerprint, ArrayUnavailableReason> {
@@ -225,16 +227,23 @@ final class FunraidState {
     func arrayConfirmation(for action: ArrayManagementAction) -> ArrayActionConfirmation? {
         guard let profile, let name = reading?.name, let version = reading?.version, let arrayObservedAt,
               case let .success(fingerprint) = arrayEligibility(action) else { return nil }
-        return ArrayActionConfirmation(origin: profile.origin, generation: generation, serverName: name,
+        let id = UUID()
+        pendingArrayConfirmation = id
+        return ArrayActionConfirmation(id: id, origin: profile.origin, generation: generation, serverName: name,
                                        serverVersion: version, action: action, fingerprint: fingerprint, observedAt: arrayObservedAt)
+    }
+
+    func dismissArrayConfirmation(_ confirmation: ArrayActionConfirmation) {
+        if pendingArrayConfirmation == confirmation.id { pendingArrayConfirmation = nil }
     }
 
     @discardableResult
     func beginArrayAction(_ confirmation: ArrayActionConfirmation) -> Task<Void, Never>? {
-        guard let profile, let current = arrayConfirmation(for: confirmation.action),
-              current.generation == confirmation.generation, current.origin == confirmation.origin,
-              current.serverName == confirmation.serverName, current.serverVersion == confirmation.serverVersion,
-              current.fingerprint == confirmation.fingerprint,
+        guard pendingArrayConfirmation == confirmation.id else { return nil }
+        pendingArrayConfirmation = nil
+        guard let profile, generation == confirmation.generation, profile.origin == confirmation.origin,
+              reading?.name == confirmation.serverName, reading?.version == confirmation.serverVersion,
+              arrayEligibility(confirmation.action) == .success(confirmation.fingerprint),
               (0..<10).contains(arrayDependencies.monotonicNow() - confirmation.observedAt) else { return nil }
         let writer = UUID()
         arrayWriter = writer
@@ -271,6 +280,7 @@ final class FunraidState {
 
     private struct DashboardObservation {
         let revision: UUID
+        let startedAt: TimeInterval
         let result: Result<DashboardReading, Error>
         var reading: DashboardReading? { try? result.get() }
     }
@@ -284,6 +294,7 @@ final class FunraidState {
         dashboardRevision = revision
         isRefreshing = true
         let read = arrayDependencies.read
+        let startedAt = arrayDependencies.monotonicNow()
         let task = Task {
             try await deadline.run { try await read(profile, deadline, allowsFallback) }
         }
@@ -309,7 +320,7 @@ final class FunraidState {
             arrayObservedAt = nil
             if !(error is CancellationError) { refreshError = error.localizedDescription }
         }
-        return DashboardObservation(revision: revision, result: result)
+        return DashboardObservation(revision: revision, startedAt: startedAt, result: result)
     }
 
     private func runArrayAction(
@@ -326,22 +337,23 @@ final class FunraidState {
                                             allowsFallback: true)
         guard inScope() else { return }
         var problem = arrayPreflightProblem(preflight, confirmation: confirmation)
-        if problem == nil, action.requiresActiveRun {
-            let age = arrayDependencies.monotonicNow() - confirmation.observedAt
-            if age <= 1 {
+        if problem == nil, action.requiresActiveRun, let first = preflight,
+           first.startedAt - confirmation.observedAt <= 1 {
+            let delay = 1.01 - (arrayDependencies.monotonicNow() - confirmation.observedAt)
+            if delay > 0 {
                 do {
                     let sleep = arrayDependencies.sleep
-                    try await deadline.run { try await sleep(1.01 - age) }
+                    try await deadline.run { try await sleep(delay) }
                 } catch {
                     if inScope() { arrayActivity = .init(action: action, phase: .evidenceChanged) }
                     return
                 }
-                preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
-                                                allowsFallback: false)
-                guard inScope() else { return }
-                problem = arrayPreflightProblem(preflight, confirmation: confirmation)
-                if arrayDependencies.monotonicNow() - confirmation.observedAt <= 1 { problem = .evidenceChanged }
             }
+            preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
+                                            allowsFallback: false)
+            guard inScope() else { return }
+            problem = arrayPreflightProblem(preflight, confirmation: confirmation)
+            if let preflight, preflight.startedAt - confirmation.observedAt <= 1 { problem = .evidenceChanged }
         }
 
         guard inScope(), dashboardRevision == preflight?.revision,
@@ -480,10 +492,10 @@ final class FunraidState {
     }
 
     private func reconcileArray(after observation: DashboardObservation?, for profile: ServerProfile,
-                                generation requestedGeneration: UUID) async {
+                                generation requestedGeneration: UUID, deadline: ArrayOperationDeadline) async {
         guard var recovery = arrayRecovery, arrayWriter == nil,
               let observation, dashboardRevision == observation.revision else { return }
-        let result = await arrayResult(&recovery.readback, observation: observation, for: profile, deadline: .init(seconds: 5))
+        let result = await arrayResult(&recovery.readback, observation: observation, for: profile, deadline: deadline)
         guard generation == requestedGeneration, dashboardRevision == observation.revision, arrayWriter == nil,
               !Task.isCancelled else { return }
         if let result {
@@ -838,6 +850,7 @@ final class FunraidState {
         generation = UUID()
         supersedeDashboardRead()
         if !arrayHasDispatched { arrayWriteTask?.cancel() }
+        pendingArrayConfirmation = nil
         arrayActivity = nil
         arrayRecovery = nil
         dockerActionTask?.cancel()

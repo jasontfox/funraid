@@ -39,6 +39,28 @@ final class ArrayManagementStateTests: XCTestCase {
         }
     }
 
+    func testApprovalIsSingleUseAcrossRefreshAndDismissal() async throws {
+        let normal = try ArrayManagementFixture.read()
+        let fixture = StateFixture(Array(repeating: .success(normal), count: 3), submission: .writePermission)
+        let state = makeState(fixture, reading: normal)
+        let old = try XCTUnwrap(state.arrayConfirmation(for: .stopArray))
+        let sent = try XCTUnwrap(state.beginArrayAction(old))
+        await sent.value
+        await state.refresh()
+        XCTAssertNil(state.beginArrayAction(old))
+
+        let dismissed = try XCTUnwrap(state.arrayConfirmation(for: .stopArray))
+        state.dismissArrayConfirmation(dismissed)
+        await state.refresh()
+        XCTAssertNil(state.beginArrayAction(dismissed))
+        let reopened = try XCTUnwrap(state.arrayConfirmation(for: .stopArray))
+        XCTAssertNotEqual(old.id, reopened.id)
+        XCTAssertNotEqual(dismissed.id, reopened.id)
+        XCTAssertNil(state.beginArrayAction(dismissed))
+        let counts = await fixture.counts()
+        XCTAssertEqual(counts.writes, [.stopArray])
+    }
+
     func testStopRequiresTwoIndependentStableSamplesAndNeverRetries() async throws {
         let normal = try ArrayManagementFixture.read()
         let stopped = try stoppedReading()
@@ -56,6 +78,20 @@ final class ArrayManagementStateTests: XCTestCase {
         XCTAssertEqual(counts.writes, [.stopArray])
         XCTAssertEqual(counts.reads, 5)
         XCTAssertEqual(clock.delays, [1, 2, 4])
+    }
+
+    func testReadbackFromChangedServerNameBreaksStableSequence() async throws {
+        let normal = try ArrayManagementFixture.read()
+        let stopped = try stoppedReading()
+        let renamed = try ArrayManagementFixture.read(vars: [
+            "name": "Different Tower", "mdState": "STOPPED", "fsState": "Stopped", "mdResyncAction": ""
+        ], array: ["state": "STOPPED"])
+        let fixture = StateFixture([normal,stopped,renamed,stopped,stopped].map { .success($0) })
+        let state = makeState(fixture, reading: normal)
+        try await approve(.stopArray, state)
+        XCTAssertEqual(state.arrayActivity?.phase, .verified(.transitioned, ambiguousDelivery: false))
+        let counts = await fixture.counts()
+        XCTAssertEqual(counts.reads, 5)
     }
 
     func testSameOriginCredentialReplacementFencesOldWriteAndRetainsReservation() async throws {
@@ -155,6 +191,24 @@ final class ArrayManagementStateTests: XCTestCase {
             XCTAssertEqual(counts.reads, 3)
             XCTAssertEqual(counts.writes, [action])
         }
+    }
+
+    func testSlowPreflightResponseCannotSupplyIndependentActiveRunSample() async throws {
+        let running = try parityReading(status: "RUNNING", marker: epoch - 30)
+        let paused = try parityReading(status: "PAUSED", marker: epoch - 30)
+        let fixture = StateFixture([running,running,paused].map { .success($0) }, holdRead: true)
+        let clock = TestClock(epoch: epoch)
+        let state = makeState(fixture, clock: clock, reading: running)
+        let approval = try XCTUnwrap(state.arrayConfirmation(for: .pauseParity))
+        let task = try XCTUnwrap(state.beginArrayAction(approval))
+        await fixture.waitForRead()
+        clock.advance(2)
+        await fixture.releaseRead()
+        await task.value
+        XCTAssertEqual(state.arrayActivity?.phase, .verified(.transitioned, ambiguousDelivery: false))
+        let counts = await fixture.counts()
+        XCTAssertEqual(counts.reads, 3)
+        XCTAssertEqual(counts.writes, [.pauseParity])
     }
 
     func testReplacementRunNeverSatisfiesPauseReadback() async throws {

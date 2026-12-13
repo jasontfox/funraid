@@ -77,6 +77,7 @@ struct ArrayManagementView: View {
         }
         .sheet(item: $confirmation) { approval in
             confirmationSheet(approval)
+                .onDisappear { state.dismissArrayConfirmation(approval) }
         }
         .sheet(isPresented: $editingConnection) {
             NavigationStack {
@@ -179,12 +180,15 @@ struct ArrayManagementView: View {
                 .listRowBackground(Color.mochaSurface)
                 Section {
                     Button(approval.action.rawValue, role: approval.action.buttonRole) {
-                        confirmation = nil
                         state.beginArrayAction(approval)
+                        confirmation = nil
                     }
                     .disabled(blockedReason(approval.action) != nil)
                     .accessibilityIdentifier("array-confirm-\(approval.action)")
-                    Button("Dismiss", role: .cancel) { confirmation = nil }
+                    Button("Dismiss", role: .cancel) {
+                        state.dismissArrayConfirmation(approval)
+                        confirmation = nil
+                    }
                         .accessibilityLabel("Dismiss confirmation")
                 }
                 .listRowBackground(Color.mochaSurface)

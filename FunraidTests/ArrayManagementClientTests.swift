@@ -43,6 +43,8 @@ final class ArrayManagementClientTests: XCTestCase {
             (403, "{}", .writePermission),
             (200, #"{"errors":[{"path":["array","setState"],"extensions":{"code":"FORBIDDEN"}}]}"#, .writePermission),
             (200, #"{"errors":[{"path":["array","setState","state"],"extensions":{"code":"FORBIDDEN"}}]}"#, .ambiguous),
+            (200, #"{"errors":[{"path":["array","setState"],"extensions":{"code":"FORBIDDEN"}},{"path":["array","setState","state"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}"#, .ambiguous),
+            (200, #"{"data":{"array":{"setState":5}},"errors":[{"path":["array","setState"],"extensions":{"code":"FORBIDDEN"}}]}"#, .ambiguous),
             (200, #"{"errors":[{"path":["array","someOtherField"],"extensions":{"code":"FORBIDDEN"}}]}"#, .ambiguous),
             (200, #"{"errors":[{"extensions":{"code":"FORBIDDEN"}}]}"#, .ambiguous),
             (200, #"{"data":{"array":{"setState":{"state":"STARTED"}}},"errors":[{"path":["array","setState"],"extensions":{"code":"FORBIDDEN"}}]}"#, .ambiguous),
