@@ -1,7 +1,7 @@
 import Foundation
 
 enum ServerSettingsGroup: CaseIterable, Hashable, Sendable {
-    case identity, license, time, roles
+    case identity, license, time, roles, webGUI
 
     var title: String {
         switch self {
@@ -9,6 +9,7 @@ enum ServerSettingsGroup: CaseIterable, Hashable, Sendable {
         case .license: "License"
         case .time: "Date & time"
         case .roles: "API roles"
+        case .webGUI: "WebGUI"
         }
     }
 
@@ -17,8 +18,24 @@ enum ServerSettingsGroup: CaseIterable, Hashable, Sendable {
         case .license: "REGISTRATION:READ_ANY"
         case .identity, .time: "VARS:READ_ANY"
         case .roles: "ME:READ_ANY"
+        case .webGUI: "DISPLAY:READ_ANY"
         }
     }
+}
+
+enum WebGUITheme: String, CaseIterable, Codable, Sendable {
+    case azure, black, gray, white
+
+    var title: String { rawValue.capitalized }
+}
+
+enum WebGUIThemeSaveIssue: Equatable, Error {
+    case changedOnServer
+    case permissionRequired
+    case rejectedKey
+    case unconfirmed
+
+    static let permission = "CUSTOMIZATIONS:UPDATE_ANY"
 }
 
 struct ServerSettingsReading: Equatable, Sendable {
@@ -27,6 +44,7 @@ struct ServerSettingsReading: Equatable, Sendable {
         case license(ServerLicense?)
         case time(zone: String?, synchronizationEnabled: Bool?)
         case roles([String])
+        case webGUI(WebGUITheme?)
     }
 
     let content: Content

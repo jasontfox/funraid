@@ -7,6 +7,7 @@ extension UnraidClient {
         case .license: ("registration", "query FunraidRegistration { registration { type state expiration updateExpiration } }")
         case .time: ("systemTime", "query FunraidTimeSettings { systemTime { timeZone useNtp } }")
         case .roles: ("me", "query FunraidAPIRoles { me { roles } }")
+        case .webGUI: ("display", "query FunraidWebGUITheme { display { theme } }")
         }
         let response = try await featureResponse(
             ServerSettingsResponse.self, for: profile, query: operation.query,
@@ -14,6 +15,62 @@ extension UnraidClient {
             unavailable: ServerSettingsReadError.unavailable(group)
         )
         return try response.envelope.reading(group, at: [.field(operation.root)], acceptsData: response.acceptsData)
+    }
+
+    func setWebGUITheme(_ theme: WebGUITheme, for profile: ServerProfile) async throws {
+        let query = """
+            mutation FunraidSetWebGUITheme($theme: ThemeName!) {
+              customization { setTheme(theme: $theme) { name } }
+            }
+            """
+        let response: (envelope: SetWebGUIThemeResponse, acceptsData: Bool)
+        do {
+            try Task.checkCancellation()
+            response = try await featureResponse(
+                SetWebGUIThemeResponse.self, for: profile, query: query,
+                variables: SetWebGUIThemeVariables(theme: theme),
+                permission: WebGUIThemeSaveIssue.permissionRequired, unavailable: WebGUIThemeSaveIssue.unconfirmed
+            )
+        } catch UnraidError.rejectedKey {
+            throw UnraidError.rejectedKey
+        } catch WebGUIThemeSaveIssue.permissionRequired {
+            throw WebGUIThemeSaveIssue.permissionRequired
+        } catch {
+            throw WebGUIThemeSaveIssue.unconfirmed
+        }
+
+        let errors = response.envelope.errors ?? []
+        if errors.contains(where: { $0.code == "UNAUTHENTICATED" }) { throw UnraidError.rejectedKey }
+        let path: [GraphQLPath] = ["customization", "setTheme"]
+        if errors.contains(where: { $0.deniesAccess && $0.affects(path) }) {
+            throw WebGUIThemeSaveIssue.permissionRequired
+        }
+        guard response.acceptsData,
+              !errors.contains(where: { $0.affects(path) || $0.path?.starts(with: path) == true }),
+              response.envelope.data?.customization?.value?.setTheme?.value?.name?.value == theme else {
+            throw WebGUIThemeSaveIssue.unconfirmed
+        }
+    }
+
+    private struct SetWebGUIThemeVariables: Encodable {
+        let theme: WebGUITheme
+    }
+
+    private struct SetWebGUIThemeResponse: Decodable {
+        let data: Values?
+        let errors: [GraphQLFailure]?
+
+        struct Values: Decodable {
+            let customization: Tolerant<Customization>?
+        }
+
+        struct Customization: Decodable {
+            let setTheme: Tolerant<Theme>?
+        }
+
+        struct Theme: Decodable {
+            let name: Tolerant<WebGUITheme>?
+        }
     }
 
     private struct ServerSettingsResponse: Decodable {
@@ -54,6 +111,9 @@ extension UnraidClient {
                 content = try time(values.systemTime?.value, at: path, partial: &isPartial)
             case .roles:
                 content = try roles(values.me?.value?.roles?.value, at: path + ["roles"], partial: &isPartial)
+            case .webGUI:
+                content = .webGUI(available(values.display?.value?.theme?.value, at: path + ["theme"]))
+                isPartial = false
             }
             return ServerSettingsReading(
                 content: content, isPartial: isPartial, fetchedAt: .now, requiresPermission: !denials.isEmpty
@@ -127,8 +187,9 @@ extension UnraidClient {
             let registration: Tolerant<RegistrationFields>?
             let systemTime: Tolerant<TimeFields>?
             let me: Tolerant<RoleFields>?
+            let display: Tolerant<DisplayFields>?
 
-            enum CodingKeys: String, CodingKey { case vars, registration, systemTime, me }
+            enum CodingKeys: String, CodingKey { case vars, registration, systemTime, me, display }
 
             init(from decoder: any Decoder) throws {
                 let fields = try decoder.container(keyedBy: CodingKeys.self)
@@ -137,6 +198,7 @@ extension UnraidClient {
                 registration = try fields.decodeIfPresent(Tolerant<RegistrationFields>.self, forKey: .registration)
                 systemTime = try fields.decodeIfPresent(Tolerant<TimeFields>.self, forKey: .systemTime)
                 me = try fields.decodeIfPresent(Tolerant<RoleFields>.self, forKey: .me)
+                display = try fields.decodeIfPresent(Tolerant<DisplayFields>.self, forKey: .display)
             }
         }
 
@@ -156,6 +218,10 @@ extension UnraidClient {
         struct TimeFields: Decodable {
             let timeZone: Tolerant<String>?
             let useNtp: Tolerant<Bool>?
+        }
+
+        struct DisplayFields: Decodable {
+            let theme: Tolerant<WebGUITheme>?
         }
 
         struct RoleFields: Decodable {

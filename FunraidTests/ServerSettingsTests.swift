@@ -44,6 +44,90 @@ final class ServerSettingsTests: XCTestCase {
         ])
     }
 
+    func testWebGUIThemeReadUsesItsOwnOperationAndDecodesKnownAndUnavailableValues() async throws {
+        let themes = WebGUITheme.allCases
+        let unavailable = [
+            #"{"data":{}}"#, #"{"data":{"display":null}}"#, #"{"data":{"display":{}}}"#,
+            #"{"data":{"display":{"theme":null}}}"#, #"{"data":{"display":{"theme":"future"}}}"#,
+            #"{"data":{"display":{"theme":42}}}"#,
+        ]
+        let client = client(with: themes.map { .init(200, #"{"data":{"display":{"theme":"\#($0.rawValue)"}}}"#) }
+                            + unavailable.map { .init(200, $0) })
+        for expected in themes.map(Optional.some) + unavailable.map({ _ in nil as WebGUITheme? }) {
+            let reading = try await client.readServerSettings(.webGUI, for: profile)
+            XCTAssertEqual(reading.content, .webGUI(expected))
+        }
+        let request = try XCTUnwrap(FixtureProtocol.requests.first)
+        XCTAssertEqual(request.url, profile.graphQLEndpoint)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), profile.apiKey)
+        let body = try JSONDecoder().decode([String: String].self, from: XCTUnwrap(request.httpBody))
+        XCTAssertEqual(body, ["query": "query FunraidWebGUITheme { display { theme } }"])
+    }
+
+    func testSetWebGUIThemeSendsTypedVariableAndRequiresExactAcknowledgment() async throws {
+        let themes = WebGUITheme.allCases
+        let client = client(with: themes.map {
+            .init(200, #"{"data":{"customization":{"setTheme":{"name":"\#($0.rawValue)"}}}}"#)
+        })
+        for theme in themes {
+            try await client.setWebGUITheme(theme, for: profile)
+        }
+        let requests = FixtureProtocol.requests
+        XCTAssertEqual(requests.count, themes.count)
+        for (request, theme) in zip(requests, themes) {
+            XCTAssertEqual(request.httpMethod, "POST")
+            XCTAssertEqual(request.url, profile.graphQLEndpoint)
+            XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), profile.apiKey)
+            let data = try XCTUnwrap(request.httpBody)
+            let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+            XCTAssertEqual(Set(packet.keys), ["query", "variables"])
+            XCTAssertEqual(packet["variables"] as? [String: String], ["theme": theme.rawValue])
+            XCTAssertEqual(packet["query"] as? String, """
+                mutation FunraidSetWebGUITheme($theme: ThemeName!) {
+                  customization { setTheme(theme: $theme) { name } }
+                }
+                """)
+        }
+    }
+
+    func testSetWebGUIThemeClassifiesRejectionDenialAndUncertainAcknowledgments() async {
+        let client = client(with: [
+            .init(401, ""),
+            .init(200, #"{"errors":[{"path":["customization","setTheme"],"extensions":{"code":"UNAUTHENTICATED"},"message":"Private detail"}]}"#),
+            .init(403, ""),
+            .init(200, #"{"errors":[{"path":["customization"],"extensions":{"code":"FORBIDDEN"}}]}"#),
+            .init(400, #"{"errors":[{"path":["customization","setTheme"],"extensions":{"code":"UNAUTHORIZED"}}]}"#),
+            .init(200, #"{"data":{"customization":{"setTheme":null}}}"#),
+            .init(200, #"{"data":{"customization":{"setTheme":{}}}}"#),
+            .init(200, #"{"data":{"customization":{"setTheme":{"name":"Azure"}}}}"#),
+            .init(200, #"{"data":{"customization":{"setTheme":{"name":"white"}}}}"#),
+            .init(200, #"{"data":{"customization":{"setTheme":{"name":"azure"}}},"errors":[{"path":["customization","setTheme","name"],"extensions":{"code":"FORBIDDEN"}}]}"#),
+            .init(500, ""),
+        ])
+        for _ in 0..<2 { await expectThemeWriteError(UnraidError.rejectedKey, client: client) }
+        for _ in 0..<3 { await expectThemeWriteError(WebGUIThemeSaveIssue.permissionRequired, client: client) }
+        for _ in 0..<6 { await expectThemeWriteError(WebGUIThemeSaveIssue.unconfirmed, client: client) }
+        XCTAssertEqual(FixtureProtocol.requests.count, 11)
+    }
+
+    func testSetWebGUIThemeTransportFailureIsUnconfirmed() async {
+        let client = client(with: []) // With no response, the fixture closes the connection.
+        await expectThemeWriteError(WebGUIThemeSaveIssue.unconfirmed, client: client)
+        XCTAssertEqual(FixtureProtocol.requests.count, 1)
+    }
+
+    private func expectThemeWriteError<Failure: Error & Equatable>(
+        _ expected: Failure, client: UnraidClient, file: StaticString = #filePath, line: UInt = #line
+    ) async {
+        do {
+            try await client.setWebGUITheme(.azure, for: profile)
+            XCTFail("Expected \(expected)", file: file, line: line)
+        } catch {
+            XCTAssertEqual(error as? Failure, expected, file: file, line: line)
+            XCTAssertFalse(error.localizedDescription.contains("Private detail"), file: file, line: line)
+        }
+    }
+
     func testIdentityPreservesEmptyStringsAndValidSiblings() async throws {
         let client = client(with: [
             .init(200, #"{"data":{"vars":{"name":"Tower-2.lab","comment":"","sysModel":""}},"errors":[{"path":["me"],"extensions":{"code":"FORBIDDEN"}}]}"#),
@@ -158,6 +242,7 @@ final class ServerSettingsTests: XCTestCase {
             .init(403, ""),
             .init(400, #"{"errors":[{"extensions":{"code":"FORBIDDEN"}}]}"#),
             .init(200, #"{"errors":[{"path":["me","roles",0],"extensions":{"code":"UNAUTHORIZED"}}]}"#),
+            .init(200, #"{"errors":[{"path":["display","theme"],"extensions":{"code":"FORBIDDEN"}}]}"#),
             .init(200, #"{"errors":[{"extensions":{"code":"FORBIDDEN"}},{"path":["me"],"extensions":{"code":"UNAUTHENTICATED"}}]}"#),
             .init(401, ""),
             .init(400, licensed),
@@ -180,12 +265,13 @@ final class ServerSettingsTests: XCTestCase {
         XCTAssertEqual(state.serverSettings[.license]?.reading?.content, .license(nil))
         XCTAssertEqual(state.serverSettings[.time]?.reading?.content, .time(zone: "UTC", synchronizationEnabled: true))
         XCTAssertEqual(state.serverSettings[.roles]?.error as? ServerSettingsReadError, .permissionRequired(.roles))
+        XCTAssertEqual(state.serverSettings[.webGUI]?.error as? ServerSettingsReadError, .permissionRequired(.webGUI))
         let roleHolder = try XCTUnwrap(state.serverSettings[.roles])
         await roleHolder.refresh(for: state.profile)
         XCTAssertNil(roleHolder.error)
         XCTAssertEqual(roleHolder.reading, roles)
         let counts = await reader.counts
-        XCTAssertEqual(counts, [.identity: 1, .license: 1, .time: 1, .roles: 2])
+        XCTAssertEqual(counts, [.identity: 1, .license: 1, .time: 1, .roles: 2, .webGUI: 1])
     }
 
     func testProfileReplacementClearsAllAndDiscardsLateResult() async throws {
@@ -196,6 +282,7 @@ final class ServerSettingsTests: XCTestCase {
         let state = FunraidState(serverSettingsReader: { group, profile in
             switch group {
             case .roles: try await held.read(profile)
+            case .webGUI: ServerSettingsReading(content: .webGUI(.black), isPartial: false, fetchedAt: .now)
             case .identity: ServerSettingsReading(content: .identity(.init(name: "Tower", description: "", model: "")), isPartial: false, fetchedAt: .now)
             case .license: ServerSettingsReading(content: .license(nil), isPartial: false, fetchedAt: .now)
             case .time: ServerSettingsReading(content: .time(zone: "UTC", synchronizationEnabled: false), isPartial: false, fetchedAt: .now)
@@ -214,6 +301,233 @@ final class ServerSettingsTests: XCTestCase {
         await held.release()
         await late.value
         XCTAssertEqual(state.serverSettings[.roles]?.reading, updated)
+    }
+
+    func testThemePreservesDraftOnRefreshAndStopsAtPreflightConflict() async throws {
+        let fixture = ThemeScript(steps: [{ .black }, { .black }, { .gray }, { .gray }, { .azure }])
+        let state = themeState(fixture)
+        await state.refreshWebGUITheme()
+        state.selectWebGUITheme(.azure)
+        await state.refreshServerSettings(manual: true)
+        XCTAssertEqual(state.confirmedWebGUITheme, .black)
+        XCTAssertEqual(state.webGUIThemeDraft, .azure)
+
+        let conflict = try XCTUnwrap(state.saveWebGUITheme())
+        await conflict.value
+        XCTAssertEqual(state.confirmedWebGUITheme, .gray)
+        XCTAssertEqual(state.webGUIThemeDraft, .azure)
+        XCTAssertEqual(state.webGUIThemeSaveIssue, .changedOnServer)
+        let beforeRetry = await fixture.writes
+        XCTAssertTrue(beforeRetry.isEmpty)
+
+        let save = try XCTUnwrap(state.saveWebGUITheme())
+        await save.value
+        XCTAssertEqual(state.confirmedWebGUITheme, .azure)
+        XCTAssertNil(state.webGUIThemeDraft)
+        XCTAssertNil(state.webGUIThemeSaveIssue)
+        XCTAssertTrue(state.savedWebGUIThemeNeedsReload)
+        let writes = await fixture.writes
+        XCTAssertEqual(writes, [.azure])
+    }
+
+    func testThemePreflightFailuresKeepDraftAndSendNoWrite() async throws {
+        let failures: [@Sendable () async throws -> WebGUITheme?] = [
+            { throw UnraidError.timedOut },
+            { throw ServerSettingsReadError.permissionRequired(.webGUI) },
+            { throw UnraidError.rejectedKey },
+            { nil },
+        ]
+        for failure in failures {
+            let fixture = ThemeScript(steps: [{ .black }, failure, { .black }])
+            let state = themeState(fixture)
+            await state.refreshWebGUITheme()
+            state.selectWebGUITheme(.white)
+            let save = try XCTUnwrap(state.saveWebGUITheme())
+            await save.value
+            XCTAssertEqual(state.webGUIThemeDraft, .white)
+            XCTAssertNil(state.saveWebGUITheme())
+            let writes = await fixture.writes
+            XCTAssertTrue(writes.isEmpty)
+            await state.refreshWebGUITheme()
+            XCTAssertTrue(state.canSaveWebGUITheme)
+        }
+    }
+
+    func testThemeDefiniteWriteDenialDoesNotReadBack() async throws {
+        let failures: [(any Error, WebGUIThemeSaveIssue)] = [
+            (WebGUIThemeSaveIssue.permissionRequired, .permissionRequired),
+            (UnraidError.rejectedKey, .rejectedKey),
+        ]
+        for (failure, issue) in failures {
+            let fixture = ThemeScript(steps: [{ .black }, { .black }], writeError: failure)
+            let state = themeState(fixture)
+            await state.refreshWebGUITheme()
+            state.selectWebGUITheme(.gray)
+            let save = try XCTUnwrap(state.saveWebGUITheme())
+            await save.value
+            XCTAssertEqual(state.webGUIThemeSaveIssue, issue)
+            XCTAssertEqual(state.confirmedWebGUITheme, .black)
+            XCTAssertEqual(state.webGUIThemeDraft, .gray)
+            XCTAssertNil(state.saveWebGUITheme())
+            let reads = await fixture.readCount
+            let writes = await fixture.writes
+            XCTAssertEqual(reads, 2)
+            XCTAssertEqual(writes, [.gray])
+        }
+    }
+
+    func testThemeUnconfirmedReadbackRequiresKnownManualRefreshAndAnotherSave() async throws {
+        let outcomes: [(@Sendable () async throws -> WebGUITheme?, WebGUITheme?)] = [
+            ({ .white }, .white), ({ nil }, nil), ({ throw UnraidError.timedOut }, .black),
+        ]
+        for (readback, visibleTheme) in outcomes {
+            let fixture = ThemeScript(steps: [
+                { .black }, { .black }, readback, { .black }, { nil }, { .black }
+            ], writeError: WebGUIThemeSaveIssue.unconfirmed)
+            let state = themeState(fixture)
+            await state.refreshWebGUITheme()
+            state.selectWebGUITheme(.gray)
+            let save = try XCTUnwrap(state.saveWebGUITheme())
+            await save.value
+            XCTAssertEqual(state.confirmedWebGUITheme, visibleTheme)
+            XCTAssertEqual(state.webGUIThemeDraft, .gray)
+            XCTAssertEqual(state.webGUIThemeSaveIssue, .unconfirmed)
+            XCTAssertNil(state.saveWebGUITheme())
+
+            await state.refreshServerSettings()
+            XCTAssertFalse(state.canSaveWebGUITheme)
+            await state.refreshWebGUITheme()
+            XCTAssertFalse(state.canSaveWebGUITheme)
+            await state.refreshServerSettings(manual: true)
+            XCTAssertTrue(state.canSaveWebGUITheme)
+            XCTAssertEqual(state.webGUIThemeDraft, .gray)
+            let writes = await fixture.writes
+            XCTAssertEqual(writes, [.gray])
+        }
+    }
+
+    func testSupersededThemeRecoveryCannotClearNewSaveIssue() async throws {
+        let delayedRecovery = HeldTestOperation<WebGUITheme>()
+        let fixture = ThemeScript(
+            steps: [{ .black }, { .black }, { .black }, { await delayedRecovery.run() }, { .black }, { .black }, { .white }],
+            writeError: WebGUIThemeSaveIssue.unconfirmed
+        )
+        let state = themeState(fixture)
+        await state.refreshWebGUITheme()
+        state.selectWebGUITheme(.gray)
+        let firstSave = try XCTUnwrap(state.saveWebGUITheme())
+        await firstSave.value
+        XCTAssertEqual(state.webGUIThemeSaveIssue, .unconfirmed)
+
+        let olderRefresh = Task { await state.refreshWebGUITheme() }
+        await delayedRecovery.waitForStart()
+        await state.refreshWebGUITheme()
+        XCTAssertTrue(state.canSaveWebGUITheme)
+        let newSave = try XCTUnwrap(state.saveWebGUITheme())
+        await newSave.value
+        XCTAssertEqual(state.webGUIThemeSaveIssue, .unconfirmed)
+        XCTAssertEqual(state.confirmedWebGUITheme, .white)
+
+        await delayedRecovery.finish(.black)
+        await olderRefresh.value
+        XCTAssertEqual(state.webGUIThemeSaveIssue, .unconfirmed)
+        XCTAssertEqual(state.confirmedWebGUITheme, .white)
+        XCTAssertEqual(state.webGUIThemeDraft, .gray)
+        XCTAssertFalse(state.canSaveWebGUITheme)
+    }
+
+    func testThemeSaveRejectsDuplicateTapsAndSupersedesOlderRead() async throws {
+        let oldRead = HeldTestOperation<WebGUITheme>()
+        let write = HeldTestOperation<Void>()
+        let readback = HeldTestOperation<WebGUITheme>()
+        let fixture = ThemeScript(steps: [{ .black }, { .black }, { await oldRead.run() }, { await readback.run() }])
+        let state = themeState(fixture) { _, _ in
+            await write.run()
+            throw WebGUIThemeSaveIssue.unconfirmed
+        }
+        await state.refreshWebGUITheme()
+        state.selectWebGUITheme(.azure)
+        let save = try XCTUnwrap(state.saveWebGUITheme())
+        XCTAssertTrue(state.isSavingWebGUITheme)
+        XCTAssertNil(state.saveWebGUITheme())
+        await write.waitForStart()
+        let manualRefresh = Task { await state.refreshWebGUITheme() }
+        await oldRead.waitForStart()
+        XCTAssertEqual(state.confirmedWebGUITheme, .black)
+        await write.finish(())
+        await readback.waitForStart()
+        XCTAssertNil(state.saveWebGUITheme())
+        await readback.finish(.azure)
+        await save.value
+        XCTAssertFalse(state.isSavingWebGUITheme)
+        XCTAssertNil(state.webGUIThemeDraft)
+        XCTAssertTrue(state.savedWebGUIThemeNeedsReload)
+        await oldRead.finish(.white)
+        await manualRefresh.value
+        XCTAssertEqual(state.confirmedWebGUITheme, .azure)
+    }
+
+    func testThemeProfileChangeDuringPreflightCancelsBeforeWriting() async throws {
+        let preflight = HeldTestOperation<WebGUITheme>()
+        let fixture = ThemeScript(steps: [{ .black }, { await preflight.run() }, { .white }])
+        let state = themeState(fixture)
+        await state.refreshWebGUITheme()
+        state.selectWebGUITheme(.azure)
+        let save = try XCTUnwrap(state.saveWebGUITheme())
+        await preflight.waitForStart()
+        let replacement = try ServerProfile(address: profile.origin.absoluteString, apiKey: "replacement-key")
+        state.setProfile(replacement, reading: nil)
+        XCTAssertTrue(save.isCancelled)
+        XCTAssertNil(state.webGUIThemeDraft)
+        XCTAssertNil(state.confirmedWebGUITheme)
+        await state.refreshWebGUITheme()
+        await preflight.finish(.black)
+        await save.value
+        XCTAssertEqual(state.confirmedWebGUITheme, .white)
+        let writes = await fixture.writes
+        XCTAssertTrue(writes.isEmpty)
+    }
+
+    func testThemeProfileChangeDuringWriteIgnoresLateResult() async throws {
+        let write = HeldTestOperation<Void>()
+        let fixture = ThemeScript(steps: [{ .black }, { .black }, { .white }])
+        let expectedProfile = profile
+        let state = themeState(fixture) { theme, profile in
+            XCTAssertEqual(theme, .azure)
+            XCTAssertEqual(profile.apiKey, expectedProfile.apiKey)
+            await write.run()
+            throw WebGUIThemeSaveIssue.permissionRequired
+        }
+        await state.refreshWebGUITheme()
+        state.selectWebGUITheme(.azure)
+        let save = try XCTUnwrap(state.saveWebGUITheme())
+        await write.waitForStart()
+        let replacement = try ServerProfile(address: profile.origin.absoluteString, apiKey: "replacement-key")
+        state.setProfile(replacement, reading: nil)
+        XCTAssertTrue(save.isCancelled)
+        XCTAssertFalse(state.isSavingWebGUITheme)
+        await state.refreshWebGUITheme()
+        await write.finish(())
+        await save.value
+        XCTAssertEqual(state.confirmedWebGUITheme, .white)
+        XCTAssertNil(state.webGUIThemeDraft)
+        XCTAssertNil(state.webGUIThemeSaveIssue)
+        let reads = await fixture.readCount
+        XCTAssertEqual(reads, 3)
+    }
+
+    private func themeState(
+        _ fixture: ThemeScript, writer: (@Sendable (WebGUITheme, ServerProfile) async throws -> Void)? = nil
+    ) -> FunraidState {
+        let state = FunraidState(
+            serverSettingsReader: { group, _ in
+                guard group == .webGUI else { throw ServerSettingsReadError.unavailable(group) }
+                return try await fixture.read()
+            },
+            webGUIThemeWriter: writer ?? { theme, _ in try await fixture.write(theme) }
+        )
+        state.setProfile(profile, reading: nil)
+        return state
     }
 
     private func client(with replies: [FixtureProtocol.Reply]) -> UnraidClient {
@@ -249,9 +563,36 @@ private actor SettingsReader {
             return ServerSettingsReading(content: .license(nil), isPartial: false, fetchedAt: .now)
         case .time:
             return ServerSettingsReading(content: .time(zone: "UTC", synchronizationEnabled: true), isPartial: false, fetchedAt: .now)
+        case .webGUI:
+            throw ServerSettingsReadError.permissionRequired(.webGUI)
         case .roles:
             guard counts[group] != 1 else { throw ServerSettingsReadError.permissionRequired(.roles) }
             return roles
         }
+    }
+}
+
+
+private actor ThemeScript {
+    private var steps: [@Sendable () async throws -> WebGUITheme?]
+    private let writeError: (any Error)?
+    private(set) var readCount = 0
+    private(set) var writes: [WebGUITheme] = []
+
+    init(steps: [@Sendable () async throws -> WebGUITheme?], writeError: (any Error)? = nil) {
+        self.steps = steps
+        self.writeError = writeError
+    }
+
+    func read() async throws -> ServerSettingsReading {
+        readCount += 1
+        guard !steps.isEmpty else { throw UnraidError.unexpectedResponse }
+        let theme = try await steps.removeFirst()()
+        return .init(content: .webGUI(theme), isPartial: false, fetchedAt: .now)
+    }
+
+    func write(_ theme: WebGUITheme) throws {
+        writes.append(theme)
+        if let writeError { throw writeError }
     }
 }

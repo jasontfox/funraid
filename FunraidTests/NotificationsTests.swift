@@ -203,9 +203,9 @@ final class NotificationsTests: XCTestCase {
     func testOneMoveAtATimeAndSupersedingReadback() async throws {
         let initial = reading(unread: ["first", "second"], archive: [])
         let fresh = reading(unread: ["second"], archive: ["first"])
-        let delayedRead = HeldNotificationOperation<NotificationsReading>()
-        let write = HeldNotificationOperation<Void>()
-        let readback = HeldNotificationOperation<NotificationsReading>()
+        let delayedRead = HeldTestOperation<NotificationsReading>()
+        let write = HeldTestOperation<Void>()
+        let readback = HeldTestOperation<NotificationsReading>()
         let reads = NotificationReadScript(steps: [
             { initial }, { await delayedRead.run() }, { await readback.run() }
         ])
@@ -338,7 +338,7 @@ final class NotificationsTests: XCTestCase {
     func testLateWriteCannotRefreshReplacementConnection() async throws {
         let initial = reading(unread: ["row"], archive: [])
         let fresh = reading(unread: [], archive: ["replacement"])
-        let lateWrite = HeldNotificationOperation<Void>()
+        let lateWrite = HeldTestOperation<Void>()
         let replacement = try ServerProfile(address: profile.origin.absoluteString, apiKey: "replacement-key")
         let reads = NotificationReadScript(steps: [{ initial }, { fresh }])
         let state = FunraidState(
@@ -416,7 +416,7 @@ private actor NotificationReadScript {
     }
 }
 
-private actor HeldNotificationOperation<Value: Sendable> {
+actor HeldTestOperation<Value: Sendable> {
     private var operation: CheckedContinuation<Value, Never>?
     private var started: CheckedContinuation<Void, Never>?
 

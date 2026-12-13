@@ -6,7 +6,7 @@ import Observation
 final class FeatureLoad<Reading: Sendable> {
     private let read: @Sendable (ServerProfile) async throws -> Reading
     private var revision = UUID()
-    private var task: Task<Void, Never>?
+    private var task: Task<Reading?, Never>?
 
     private(set) var reading: Reading?
     private(set) var error: (any Error)?
@@ -16,34 +16,36 @@ final class FeatureLoad<Reading: Sendable> {
         self.read = read
     }
 
-    func refresh(for profile: ServerProfile?, superseding: Bool = false) async {
+    @discardableResult
+    func refresh(for profile: ServerProfile?, superseding: Bool = false) async -> Reading? {
         if let task, !superseding {
-            await task.value
-            return
+            return await task.value
         }
-        guard let profile, !Task.isCancelled else { return }
+        guard let profile, !Task.isCancelled else { return nil }
         if superseding {
             revision = UUID()
             task?.cancel()
         }
         let requestedRevision = revision
-        let load = Task {
+        let load = Task { () -> Reading? in
             defer {
                 if revision == requestedRevision { task = nil }
             }
             do {
                 let fresh = try await read(profile)
-                guard revision == requestedRevision, !Task.isCancelled else { return }
+                guard revision == requestedRevision, !Task.isCancelled else { return nil }
                 reading = fresh
                 error = nil
+                return fresh
             } catch {
-                guard revision == requestedRevision, !Task.isCancelled else { return }
-                if error is CancellationError, !superseding { return }
+                guard revision == requestedRevision, !Task.isCancelled else { return nil }
+                if error is CancellationError, !superseding { return nil }
                 self.error = error
+                return nil
             }
         }
         task = load
-        await load.value
+        return await load.value
     }
 
     func reset() {
