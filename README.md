@@ -36,6 +36,8 @@ Open **Boot Devices** under **Storage** for reported USB flash or internal boot 
 
 Open **Server Settings** for the server name, description, and model, local license metadata, the reported time zone and synchronization setting, and the saved key’s API roles. Each section loads independently with its read grant (`REGISTRATION:READ_ANY`, `VARS:READ_ANY`, or `ME:READ_ANY`). Use the Unraid WebGUI to check for OS updates.
 
+In **Server Settings → WebGUI**, view the current theme, choose Azure, Black, Gray, or White, and tap **Save Theme**. Reading requires Display read access (`DISPLAY:READ_ANY`) and saving requires Customizations update access (`CUSTOMIZATIONS:UPDATE_ANY`). After Funraid confirms the change, reload the Unraid WebGUI to see it.
+
 Open **Remote Access** to read the configured Unraid Connect WebGUI access mode and forwarding method on servers that expose the plugin query. It uses Connect read access (`CONNECT:READ_ANY`). Funraid continues to use your saved HTTPS connection.
 
 Run the tests from **Product → Test** in Xcode.

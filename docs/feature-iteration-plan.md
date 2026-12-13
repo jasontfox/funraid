@@ -1,6 +1,6 @@
 # Funraid feature iteration plan
 
-Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.15.2, with Server Overview, array and parity status, attached drives, Docker inventory, Shares, Plugins, Virtual Machines, Storage Detail, Parity History, Notifications, Network and Services, Power, System Log, Boot Devices, Server Settings, and Remote Access. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
+Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.18.0, with Server Overview, array and parity status, attached drives, Docker inventory, Shares, Plugins, Virtual Machines, Storage Detail, Parity History, Notifications, Network and Services, Power, System Log, Boot Devices, Server Settings, WebGUI theme controls, and Remote Access. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
 
 ## Read-only roadmap
 
@@ -31,6 +31,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 **Notification actions (v0.16.0).** Swipe right to archive a notice and use **Mark Unread** in Archive to restore it. The [notification actions verification](designs/funraid-notification-actions.md#verification-evidence) records both simulator runs and the live scoped-key round trip on Unraid 7.4.1.
 
 **Server identity (v0.17.0).** View the server name, description, and model in **Server Settings → Identity**. [Server identity design and live findings](designs/funraid-server-description.md)
+
+**WebGUI theme (v0.18.0).** View and change the theme in **Server Settings → WebGUI**. [WebGUI theme design and verification](designs/funraid-webgui-theme.md#verification-evidence)
 
 ## Iteration loop
 
