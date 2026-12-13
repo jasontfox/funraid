@@ -2,7 +2,7 @@
 
 **Author** @jasontfox
 
-**Status** Design draft for v0.19.0, build 21.
+**Status** Design reviewed for v0.19.0, build 21. Implementation and live release verification are pending.
 
 ## Problem and scope
 
@@ -57,19 +57,21 @@ Present the named Update sheet immediately after confirmation. Show indeterminat
 
 ## Detailed Implementation Plan
 
-Keep the existing 15-second request and resource limits for reads. Provision an update-only session with matching configuration, authentication, redirect rejection, and test injection. Set both limits to a provisional 300 seconds because a request override leaves the session resource cap in place. Use the standard 15-second budget for Start and Stop initially. Set a bounded action-specific limit if fixture measurements require more time. On timeout, reconcile without resending the mutation.
+Use 300-second URLSession request and resource limits for the Update mutation only, with the shared authentication, redirect handling, and test injection. Use the standard 15-second limits for inventory reads, preflight, verification, Start, and Stop. A dispatched mutation whose response is lost to timeout or disconnect, including early proxy termination, enters the unconfirmed flow and triggers a fresh readback. Never retry automatically.
 
 ### Implementation checkpoints
 
 1. Extend the Docker read model and client mapping for optional Web UI and update evidence. Add request, path-specific denial, parsing, redirection and timeout coverage. Build with the existing inventory UI and exercise supported, absent, null, invalid and path-denied optional fields. Include the single retry when multiple optional fields are absent.
-2. Add named mutations and profile-scoped coordinator state using the existing request transport and `FeatureLoad` supersession. Build before adding controls. Cover exact typed IDs, stale confirmation, denied writes, response validation, fresh readback, concurrent refresh, profile changes, and no retransmission. Test same-ID and replacement-ID updates, unchanged and mismatched image IDs, changed state, absent target, lost response, and failed verification. Use synthetic data to exercise cache inconsistencies and long delays.
+2. Add named mutations and profile-scoped coordinator state using the existing request transport and `FeatureLoad` supersession. Build before adding controls. Check exact typed opaque IDs and stale confirmation against [API and target identity](#api-and-target-identity). Check denied, malformed and mismatched responses, exact-image confirmation, stale readback, and the unresolved refresh and retry gate against [Results and recovery](#results-and-recovery). Include same-ID and replacement-ID updates, unchanged and mismatched images, changed state, absent targets, concurrent refresh, and profile changes. Inject a timeout and a disconnect deterministically after dispatch. Assert an unconfirmed result, a fresh inventory read, and exactly one mutation request. Use synthetic data for cache inconsistencies and long delays.
 3. Add container details and the activity/result sheet and register any new Swift file in the project. Build and test iOS 26.5 and 27.2 when available. Check compact layout, accessibility text sizes, VoiceOver, confirmation, user-driven recovery, and the native browser action on LAN and Tailscale. Verify that a rejected open has visible feedback. Ensure the UI can exercise all operation outcomes with the test transport.
 
 ### Live release verification
 
-On an isolated Unraid host with an expressly authorized disposable Docker Manager container, start with a known older image for a mutable tag whose registry provides a newer digest. Use a simple managed test container with no production mount, service dependency, registry secret, or production network traffic. Demonstrate Stop and Start, then run update cases from Running and Stopped with resettable fixtures. Record only versions, result class, before/after ID equality, before/after image equality, observed runtime and update-state transitions, and bounded operation duration. Compare against the WebGUI. Observe real WebGUI progress via a separate fixture trial, since the supported Funraid flow exposes the result only. Use the scoped key with read and update grants. Check that the viewer cannot dispatch an authorized Docker write, and exercise deliberately disconnected or failed test updates on the disposable target. Verify routes and template URL behavior on-device, and revoke any temporary key.
+Use an isolated Unraid host and an expressly authorized disposable Docker Manager container with no production mounts, dependencies, network traffic, or registry secrets. On Unraid 7.4.1, use a scoped key with Docker read and update grants to demonstrate Stop and Start, and check that a viewer key is denied Docker writes. On Unraid 7.4.0, independently provision a scoped key, confirm inventory reads, and verify authorized Docker actions on a disposable fixture before claiming Docker write support on the minimum release.
 
-Compare 120, 300 and 600 seconds against measured cold pull and recreation times on the isolated fixture. Check whether an intermediate proxy closes the response earlier than the client. Evaluate Start and Stop with the standard 15-second budget, including Stop’s potential 10 seconds plus inspection and readback overhead.
+Before each Update trial, reset the disposable container to the known older image and use existing Unraid tools to confirm cached update availability. Use a mutable tag with a newer registry digest. Exercise Running and Stopped cases and compare the returned ID and primary name against fresh inventory. Require that the fresh nonempty image ID matches the returned image and differs from the old image. Report observed runtime and update status and any discrepancies. Use a separate reset trial to observe WebGUI progress. For a deliberately disconnected update, check that the UI reports an unconfirmed outcome, reads back actual state, and never retries automatically. Also exercise a failed update and verify on-device browser routes and template URL behavior.
+
+Measure cold pull and recreation against the 300-second Update limits, and Start, Stop, and each inventory request against the 15-second limits. Account for Stop’s grace period and server inspection. Record early proxy termination and confirm that it follows the unconfirmed flow. A measured failure to complete within the fixed bounds, including an early proxy cutoff on the successful path, blocks the relevant acceptance check and requires an explicit design revision. Record versions, result class, ID and image equality, name match, observed state transitions and duration. Revoke temporary keys.
 
 ### Discovery evidence
 
