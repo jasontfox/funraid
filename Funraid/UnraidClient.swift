@@ -39,6 +39,8 @@ enum UnraidError: LocalizedError, Equatable {
 struct UnraidClient: Sendable {
     private let session: URLSession
     private let dockerUpdateSession: URLSession
+    private let arrayStateSession: URLSession
+    private let parityActionSession: URLSession
 
     enum DockerTimeout: TimeInterval {
         case standard = 15
@@ -50,18 +52,38 @@ struct UnraidClient: Sendable {
         configuration.timeoutIntervalForResource = DockerTimeout.standard.rawValue
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
-        session = URLSession(configuration: configuration, delegate: RejectRedirects(), delegateQueue: nil)
+        let session = URLSession(configuration: configuration, delegate: RejectRedirects(), delegateQueue: nil)
+        self.session = session
 
         // URLSession copies its configuration when it is created.
         let updateConfiguration = session.configuration
         updateConfiguration.timeoutIntervalForRequest = DockerTimeout.update.rawValue
         updateConfiguration.timeoutIntervalForResource = DockerTimeout.update.rawValue
         dockerUpdateSession = URLSession(configuration: updateConfiguration, delegate: RejectRedirects(), delegateQueue: nil)
+
+        func actionSession(seconds: TimeInterval) -> URLSession {
+            let actionConfiguration = session.configuration
+            actionConfiguration.timeoutIntervalForRequest = seconds
+            actionConfiguration.timeoutIntervalForResource = seconds
+            return URLSession(configuration: actionConfiguration, delegate: RejectRedirects(), delegateQueue: nil)
+        }
+        arrayStateSession = actionSession(seconds: 30)
+        parityActionSession = actionSession(seconds: 10)
     }
 
-    func dashboard(for profile: ServerProfile) async throws -> DashboardReading {
-        let (data, status) = try await execute(Self.request(for: profile))
-        return try Self.reading(from: data, statusCode: status)
+    func dashboard(
+        for profile: ServerProfile, deadline: ArrayOperationDeadline = .init(seconds: 15),
+        allowsFallback: Bool = true
+    ) async throws -> DashboardReading {
+        try await deadline.run {
+            let request = try Self.request(for: profile, query: Self.arrayDashboardQuery)
+            let (data, status) = try await execute(request, deadline: deadline)
+            if allowsFallback, Self.allowsDashboardFallback(data: data, status: status) {
+                let (base, baseStatus) = try await execute(Self.request(for: profile), deadline: deadline)
+                return try Self.reading(from: base, statusCode: baseStatus, includesManagement: false)
+            }
+            return try Self.reading(from: data, statusCode: status)
+        }
     }
 
     func serverOverview(for profile: ServerProfile) async throws -> ServerOverviewReading {
@@ -157,20 +179,14 @@ struct UnraidClient: Sendable {
         return try response.reading(acceptData: status == 200)
     }
 
-    func parityHistory(for profile: ServerProfile) async throws -> ParityHistoryReading {
+    func parityHistory(for profile: ServerProfile, deadline: ArrayOperationDeadline? = nil) async throws -> ParityHistoryReading {
         let query = "query FunraidParityHistory { parityHistory { date status duration errors } }"
-        let (data, status) = try await execute(Self.request(for: profile, query: query))
-        switch status {
-        case 200, 400: break
-        case 300..<400: throw UnraidError.redirected
-        case 401: throw UnraidError.rejectedKey
-        case 403: throw ParityHistoryError.permissionRequired
-        default: throw ParityHistoryError.unavailable
-        }
-        guard let response = try? JSONDecoder().decode(ParityHistoryResponse.self, from: data) else {
-            throw ParityHistoryError.unavailable
-        }
-        return try response.reading(acceptData: status == 200)
+        let response = try await featureResponse(
+            ParityHistoryResponse.self, for: profile, query: query,
+            permission: ParityHistoryError.permissionRequired, unavailable: ParityHistoryError.unavailable,
+            deadline: deadline
+        )
+        return try response.envelope.reading(acceptData: response.acceptsData)
     }
 
     func notifications(for profile: ServerProfile) async throws -> NotificationsReading {
@@ -315,10 +331,19 @@ struct UnraidClient: Sendable {
         return DockerAcknowledgment(id: returnedID, primaryName: name, imageID: imageID, isComplete: isComplete)
     }
 
-    private func execute(_ request: URLRequest, dockerTimeout: DockerTimeout? = nil) async throws -> (Data, Int) {
+    private func execute(
+        _ request: URLRequest, dockerTimeout: DockerTimeout? = nil,
+        arrayAction: ArrayManagementAction? = nil, deadline: ArrayOperationDeadline? = nil
+    ) async throws -> (Data, Int) {
+        try Task.checkCancellation()
         var request = request
         if let dockerTimeout { request.timeoutInterval = dockerTimeout.rawValue }
-        let session = dockerTimeout == .update ? dockerUpdateSession : session
+        if let deadline { request.timeoutInterval = try deadline.remaining() }
+        let session = if let arrayAction {
+            arrayAction.isArrayTransition ? arrayStateSession : parityActionSession
+        } else {
+            dockerTimeout == .update ? dockerUpdateSession : self.session
+        }
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -339,10 +364,18 @@ struct UnraidClient: Sendable {
     func featureResponse<Envelope: Decodable>(
         _ type: Envelope.Type, for profile: ServerProfile, query: String, variables: (any Encodable)? = nil,
         permission: any Error, unavailable: any Error,
-        maxResponseBytes: Int? = nil, dockerTimeout: DockerTimeout? = nil
+        maxResponseBytes: Int? = nil, dockerTimeout: DockerTimeout? = nil,
+        arrayAction: ArrayManagementAction? = nil, deadline: ArrayOperationDeadline? = nil
     ) async throws -> (envelope: Envelope, acceptsData: Bool) {
-        let (data, status) = try await execute(Self.request(for: profile, query: query, variables: variables),
-                                               dockerTimeout: dockerTimeout)
+        let request = try Self.request(for: profile, query: query, variables: variables)
+        let (data, status): (Data, Int)
+        if let deadline {
+            (data, status) = try await deadline.run {
+                try await execute(request, dockerTimeout: dockerTimeout, arrayAction: arrayAction, deadline: deadline)
+            }
+        } else {
+            (data, status) = try await execute(request, dockerTimeout: dockerTimeout)
+        }
         switch status {
         case 200, 400: break
         case 300..<400: throw UnraidError.redirected
@@ -371,9 +404,11 @@ struct UnraidClient: Sendable {
         return request
     }
 
-    static func reading(from data: Data, statusCode: Int, fetchedAt: Date = .now) throws -> DashboardReading {
+    static func reading(
+        from data: Data, statusCode: Int, fetchedAt: Date = .now, includesManagement: Bool = true
+    ) throws -> DashboardReading {
         switch statusCode {
-        case 200: break
+        case 200, 400: break
         case 300..<400: throw UnraidError.redirected
         case 401: throw UnraidError.rejectedKey
         case 403: throw UnraidError.insufficientPermissions
@@ -387,24 +422,29 @@ struct UnraidClient: Sendable {
         if failures.contains(where: { $0.code == "UNAUTHENTICATED" }) {
             throw UnraidError.rejectedKey
         }
+        if statusCode == 400 {
+            throw failures.contains(where: \.deniesAccess)
+                ? UnraidError.insufficientPermissions : UnraidError.unexpectedResponse
+        }
 
-        let variables = result.data?.vars
-        let storage = result.data?.array
-        let name = nonEmpty(result.available(variables?.name, at: ["vars", "name"]))
-        let version = nonEmpty(result.available(variables?.version, at: ["vars", "version"]))
+        let variables = result.data?.vars?.value
+        let storage = result.data?.array?.value
+        let name = nonEmpty(result.available(variables?.name?.value, at: ["vars", "name"]))
+        let version = nonEmpty(result.available(variables?.version?.value, at: ["vars", "version"]))
         let array = ArrayReading(
-            state: result.available(storage?.state, at: ["array", "state"]),
-            arrayColor: result.available(variables?.mdColor, at: ["vars", "mdColor"]),
-            missingCount: result.available(variables?.mdNumMissing, at: ["vars", "mdNumMissing"]),
-            disabledCount: result.available(variables?.mdNumDisabled, at: ["vars", "mdNumDisabled"]),
-            dataDrives: result.drives(storage?.disks, field: "disks", slot: DiskSlot.data),
-            parityDrives: result.drives(storage?.parities, field: "parities", slot: DiskSlot.parity)
+            state: result.available(storage?.state?.value, at: ["array", "state"]),
+            arrayColor: result.available(variables?.mdColor?.value, at: ["vars", "mdColor"]),
+            missingCount: result.available(variables?.mdNumMissing?.value, at: ["vars", "mdNumMissing"]),
+            disabledCount: result.available(variables?.mdNumDisabled?.value, at: ["vars", "mdNumDisabled"]),
+            dataDrives: result.drives(storage?.disks?.value, field: "disks", slot: DiskSlot.data),
+            parityDrives: result.drives(storage?.parities?.value, field: "parities", slot: DiskSlot.parity),
+            management: includesManagement ? result.managementEvidence : nil
         )
         let parityCheck = ParityCheckStatus(
-            apiStatus: result.available(storage?.parityCheckStatus?.status, at: ["array", "parityCheckStatus", "status"]),
-            resyncAction: result.available(variables?.mdResyncAction, at: ["vars", "mdResyncAction"]),
-            resyncPosition: result.available(variables?.mdResyncPos, at: ["vars", "mdResyncPos"]),
-            resyncDeltaTime: result.available(variables?.mdResyncDt, at: ["vars", "mdResyncDt"])
+            apiStatus: result.available(storage?.parityCheckStatus?.value?.status?.value, at: ["array", "parityCheckStatus", "status"]),
+            resyncAction: result.available(variables?.mdResyncAction?.value, at: ["vars", "mdResyncAction"]),
+            resyncPosition: result.available(variables?.mdResyncPos?.value, at: ["vars", "mdResyncPos"]),
+            resyncDeltaTime: result.available(variables?.mdResyncDt?.value, at: ["vars", "mdResyncDt"])
         )
 
         if name == nil, version == nil, array.status == .unavailable, parityCheck == .unavailable {
@@ -469,6 +509,41 @@ struct UnraidClient: Sendable {
           }
         }
         """
+
+    private static let arrayDashboardQuery = """
+        query FunraidDashboard {
+          vars {
+            name version mdColor mdNumMissing mdNumDisabled mdResyncAction mdResyncPos mdResyncDt
+            mdState fsState startMode mdResync mdResyncCorr mdResyncSize
+            sbSynced sbSynced2 sbSyncExit sbClean configValid configError
+            mdNumDisks mdNumInvalid mdNumNew mdNumErased
+          }
+          array {
+            state
+            disks { idx status memberID: id }
+            parities { idx status memberID: id }
+            parityCheckStatus { status date }
+          }
+        }
+        """
+
+    private static func allowsDashboardFallback(data: Data, status: Int) -> Bool {
+        guard status == 200 || status == 400,
+              let errors = try? JSONDecoder().decode(Response.self, from: data).errors,
+              !errors.isEmpty else { return false }
+        let addedFields = [
+            "Vars": ["mdState", "fsState", "startMode", "mdResync", "mdResyncCorr", "mdResyncSize",
+                     "sbSynced", "sbSynced2", "sbSyncExit", "sbClean", "configValid", "configError",
+                     "mdNumDisks", "mdNumInvalid", "mdNumNew", "mdNumErased"],
+            "ArrayDisk": ["id"], "ParityCheck": ["date"]
+        ]
+        return errors.allSatisfy { failure in
+            guard failure.code == "GRAPHQL_VALIDATION_FAILED", let message = failure.message else { return false }
+            return addedFields.contains { type, fields in
+                fields.contains { message.hasPrefix("Cannot query field \"\($0)\" on type \"\(type)\".") }
+            }
+        }
+    }
 
     private struct Operation: Encodable {
         let query: String
@@ -1067,13 +1142,98 @@ struct UnraidClient: Sendable {
             GraphQLFailure.available(value, at: path, errors: errors)
         }
 
-        func drives(_ disks: [Disk?]?, field: String, slot: (Int) -> DiskSlot) -> [AttachedDrive]? {
+        var managementEvidence: ArrayManagementEvidence? {
+            let vars = data?.vars?.value
+            let storage = data?.array?.value
+            let denied = (errors ?? []).filter(\.deniesAccess)
+            let grants = Set(denied.compactMap { failure -> ArrayEvidenceGrant? in
+                switch failure.path?.first {
+                case .field("array"): .array
+                case .field("vars"): .variables
+                default: nil
+                }
+            })
+            guard errors?.contains(where: { $0.path?.isEmpty != false }) != true else { return nil }
+            guard vars?.fsState != nil || vars?.mdState != nil || !grants.isEmpty else { return nil }
+
+            func variable<Value>(_ key: String, _ field: Tolerant<Value>?) -> Value? {
+                available(field?.value, at: ["vars", .field(key)])
+            }
+            let parityPath: [GraphQLPath] = ["array", "parityCheckStatus"]
+            let parity = storage?.parityCheckStatus?.value
+            let status = available(parity?.status?.value, at: parityPath + ["status"])
+            let position = Self.unsigned(variable("mdResyncPos", vars?.mdResyncPos))
+            let work = ArrayDiskWork(
+                resync: variable("mdResync", vars?.mdResync), position: position,
+                interval: Self.unsigned(variable("mdResyncDt", vars?.mdResyncDt)),
+                operation: ArrayDiskOperation(raw: variable("mdResyncAction", vars?.mdResyncAction)),
+                parityStatus: status
+            )
+            let mode = ArrayOperatingMode(
+                arrayState: available(storage?.state?.value, at: ["array", "state"]),
+                mdState: variable("mdState", vars?.mdState), fileSystem: variable("fsState", vars?.fsState),
+                startMode: variable("startMode", vars?.startMode)
+            )
+            let dataMembers = members(storage?.disks?.value, field: "disks", slot: DiskSlot.data)
+            let parityMembers = members(storage?.parities?.value, field: "parities", slot: DiskSlot.parity)
+            let combined = dataMembers.flatMap { disks in parityMembers.map { disks + $0 } }
+            let config = ArrayConfigurationEvidence(
+                valid: variable("configValid", vars?.configValid),
+                reportsNoError: available(vars?.configError.isNull, at: ["vars", "configError"]) == true,
+                clean: variable("sbClean", vars?.sbClean),
+                dataCount: variable("mdNumDisks", vars?.mdNumDisks),
+                missing: variable("mdNumMissing", vars?.mdNumMissing),
+                disabled: variable("mdNumDisabled", vars?.mdNumDisabled),
+                invalid: variable("mdNumInvalid", vars?.mdNumInvalid),
+                new: variable("mdNumNew", vars?.mdNumNew),
+                erased: variable("mdNumErased", vars?.mdNumErased)
+            )
+            let correcting: Bool? = switch variable("mdResyncCorr", vars?.mdResyncCorr) {
+            case "0": false
+            case "1": true
+            default: nil
+            }
+            return ArrayManagementEvidence(
+                mode: mode, work: work, position: position,
+                size: variable("mdResyncSize", vars?.mdResyncSize),
+                parity: ArrayParityEvidence(
+                    status: status,
+                    date: available(parity?.date.value, at: parityPath + ["date"]).flatMap(UnraidClient.timestamp),
+                    dateIsExplicitlyNull: available(parity?.date.isNull, at: parityPath + ["date"]) == true,
+                    started: variable("sbSynced", vars?.sbSynced), ended: variable("sbSynced2", vars?.sbSynced2),
+                    exit: variable("sbSyncExit", vars?.sbSyncExit).flatMap { Int64($0) }, correcting: correcting
+                ),
+                configuration: config, members: combined, grants: grants
+            )
+        }
+
+        private static func unsigned(_ string: String?) -> Int64? {
+            guard let string, string.utf8.allSatisfy({ (48...57).contains($0) }) else { return nil }
+            return Int64(string)
+        }
+
+        func drives(_ disks: [Tolerant<Disk>]?, field: String, slot: (Int) -> DiskSlot) -> [AttachedDrive]? {
             let listPath: [GraphQLPath] = ["array", .field(field)]
             return available(disks, at: listPath)?.enumerated().map { offset, disk in
                 let path = listPath + [.index(offset)]
-                let index = available(disk?.idx, at: path + ["idx"]).flatMap { $0 >= 0 ? $0 : nil }
-                return AttachedDrive(slot: index.map(slot), status: available(disk?.status, at: path + ["status"]))
+                let index = available(disk.value?.idx?.value, at: path + ["idx"]).flatMap { $0 >= 0 ? $0 : nil }
+                return AttachedDrive(slot: index.map(slot), status: available(disk.value?.status?.value, at: path + ["status"]))
             }
+        }
+
+        private func members(_ disks: [Tolerant<Disk>]?, field: String, slot: (Int) -> DiskSlot) -> [ArrayMember]? {
+            let listPath: [GraphQLPath] = ["array", .field(field)]
+            guard let disks = available(disks, at: listPath),
+                  errors?.contains(where: { $0.path?.starts(with: listPath) == true }) != true else { return nil }
+            var members: [(Int, ArrayMember)] = []
+            for disk in disks {
+                guard let item = disk.value, let index = item.idx?.value,
+                      (field == "disks" ? (1...28).contains(index) : [0, 29].contains(index)),
+                      let identity = UnraidClient.nonEmpty(item.memberID?.value),
+                      let status = UnraidClient.nonEmpty(item.status?.value) else { return nil }
+                members.append((index, ArrayMember(slot: slot(index), identity: identity, status: status)))
+            }
+            return members.sorted { $0.0 < $1.0 }.map { $0.1 }
         }
 
         func dockerReading(for serverOrigin: URL) throws -> DockerReading {
@@ -1122,8 +1282,8 @@ struct UnraidClient: Sendable {
         }
 
         struct Values: Decodable {
-            let vars: Variables?
-            let array: Storage?
+            let vars: Tolerant<Variables>?
+            let array: Tolerant<Storage>?
             let docker: Docker?
         }
 
@@ -1144,32 +1304,49 @@ struct UnraidClient: Sendable {
         }
 
         struct Variables: Decodable {
-            let name: String?
-            let version: String?
-            let mdColor: String?
-            let mdNumMissing: Int?
-            let mdNumDisabled: Int?
-            let mdResyncAction: String?
-            let mdResyncPos: String?
-            let mdResyncDt: String?
+            let name: Tolerant<String>?
+            let version: Tolerant<String>?
+            let mdColor: Tolerant<String>?
+            let mdNumMissing: Tolerant<Int>?
+            let mdNumDisabled: Tolerant<Int>?
+            let mdResyncAction: Tolerant<String>?
+            let mdResyncPos: Tolerant<String>?
+            let mdResyncDt: Tolerant<String>?
+            let mdState: Tolerant<String>?
+            let fsState: Tolerant<String>?
+            let startMode: Tolerant<String>?
+            let mdResync: Tolerant<Int>?
+            let mdResyncSize: Tolerant<Int64>?
+            let mdResyncCorr: Tolerant<String>?
+            let sbSynced: Tolerant<Int>?
+            let sbSynced2: Tolerant<Int>?
+            let sbSyncExit: Tolerant<String>?
+            let sbClean: Tolerant<Bool>?
+            let configValid: Tolerant<Bool>?
+            let configError: DashboardNullableString
+            let mdNumDisks: Tolerant<Int>?
+            let mdNumInvalid: Tolerant<Int>?
+            let mdNumNew: Tolerant<Int>?
+            let mdNumErased: Tolerant<Int>?
         }
 
         struct Storage: Decodable {
-            let state: String?
-            let disks: [Disk?]?
-            let parities: [Disk?]?
-            let parityCheckStatus: ParityCheck?
+            let state: Tolerant<String>?
+            let disks: Tolerant<[Tolerant<Disk>]>?
+            let parities: Tolerant<[Tolerant<Disk>]>?
+            let parityCheckStatus: Tolerant<ParityCheck>?
 
             struct ParityCheck: Decodable {
-                let status: String?
+                let status: Tolerant<String>?
+                let date: DashboardNullableString
             }
         }
 
         struct Disk: Decodable {
-            let idx: Int?
-            let status: String?
+            let idx: Tolerant<Int>?
+            let status: Tolerant<String>?
+            let memberID: Tolerant<String>?
         }
-
     }
 
     struct GraphQLFailure: Decodable {
@@ -1225,5 +1402,29 @@ struct UnraidClient: Sendable {
         ) {
             completionHandler(nil)
         }
+    }
+}
+
+private struct DashboardNullableString: Decodable {
+    let value: String?
+    let isNull: Bool
+
+    init(value: String? = nil, isNull: Bool = false) {
+        self.value = value
+        self.isNull = isNull
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        value = try? container.decode(String.self)
+        isNull = container.decodeNil()
+    }
+}
+
+private extension KeyedDecodingContainer {
+    func decode(_ type: DashboardNullableString.Type, forKey key: Key) throws -> DashboardNullableString {
+        if !contains(key) { return DashboardNullableString() }
+        if try decodeNil(forKey: key) { return DashboardNullableString(isNull: true) }
+        return try decodeIfPresent(type, forKey: key) ?? DashboardNullableString()
     }
 }

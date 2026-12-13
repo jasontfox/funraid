@@ -39,6 +39,15 @@ struct FunraidApp: App {
 final class FunraidState {
     private let store = ServerProfileStore()
     private let client: UnraidClient
+    private let arrayDependencies: ArrayManagementDependencies
+    private var dashboardRead: Task<DashboardReading, Error>?
+    private var dashboardRevision = UUID()
+    private(set) var arrayObservedAt: TimeInterval?
+    private var arrayWriteTask: Task<Void, Never>?
+    private var arrayWriter: UUID?
+    private var arrayHasDispatched = false
+    private(set) var arrayActivity: ArrayActionActivity?
+    private var arrayRecovery: ArrayRecovery?
     private let docker: FeatureLoad<DockerReading>
     private let dockerWriter: @Sendable (DockerAction, String, ServerProfile) async throws -> DockerAcknowledgment
     private var dockerActionTask: Task<Void, Never>?
@@ -115,10 +124,12 @@ final class FunraidState {
         bootDevicesReader: (@Sendable (ServerProfile) async throws -> BootDevicesReading)? = nil,
         serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil,
         webGUIThemeWriter: (@Sendable (WebGUITheme, ServerProfile) async throws -> Void)? = nil,
-        remoteAccessReader: (@Sendable (ServerProfile) async throws -> RemoteAccessReading)? = nil
+        remoteAccessReader: (@Sendable (ServerProfile) async throws -> RemoteAccessReading)? = nil,
+        arrayDependencies: ArrayManagementDependencies? = nil
     ) {
         let client = UnraidClient()
         self.client = client
+        self.arrayDependencies = arrayDependencies ?? ArrayManagementDependencies(client: client)
         docker = FeatureLoad(read: dockerReader ?? { try await client.dockerContainers(for: $0) })
         self.dockerWriter = dockerWriter ?? { try await client.performDockerAction($0, id: $1, for: $2) }
         overview = FeatureLoad(read: overviewReader ?? { try await client.serverOverview(for: $0) })
@@ -173,24 +184,328 @@ final class FunraidState {
     }
 
     func refresh() async {
-        guard let profile, !isRefreshing else { return }
-        let requestedGeneration = generation
-        isRefreshing = true
-        defer {
-            if generation == requestedGeneration { isRefreshing = false }
+        guard let profile else { return }
+        if let dashboardRead {
+            _ = await dashboardRead.result
+            return
         }
+        guard arrayActivity?.phase.isPending != true else { return }
+        let requestedGeneration = generation
+        let result = await readDashboard(
+            for: profile, generation: requestedGeneration, deadline: .init(seconds: 15), allowsFallback: true
+        )
+        guard generation == requestedGeneration, !Task.isCancelled else { return }
+        await reconcileArray(after: result, for: profile, generation: requestedGeneration)
+    }
 
-        do {
-            let fresh = try await client.dashboard(for: profile)
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
+    func arrayEligibility(_ action: ArrayManagementAction) -> Result<ArrayActionFingerprint, ArrayUnavailableReason> {
+        guard arrayWriter == nil else { return .failure(.pending) }
+        guard arrayRecovery?.awaitsStableState != true else { return .failure(.reconciliation) }
+        guard let reading, let evidence = reading.array.management else { return .failure(.unavailable) }
+        guard arrayEvidenceIsFresh, reading.name != nil else { return .failure(.stale) }
+        return arrayEligibility(action, in: reading, evidence: evidence)
+    }
+
+    var arrayEvidenceIsFresh: Bool {
+        guard let arrayObservedAt else { return false }
+        return (0..<10).contains(arrayDependencies.monotonicNow() - arrayObservedAt)
+    }
+
+    var arrayExpiryDelay: TimeInterval? {
+        arrayObservedAt.map { max(0, 10 - (arrayDependencies.monotonicNow() - $0)) }
+    }
+
+    private func arrayEligibility(
+        _ action: ArrayManagementAction, in reading: DashboardReading, evidence: ArrayManagementEvidence
+    ) -> Result<ArrayActionFingerprint, ArrayUnavailableReason> {
+        evidence.eligibility(action, version: reading.version, at: arrayDependencies.wallNow(),
+                             capabilities: arrayDependencies.capabilities)
+    }
+
+    func arrayConfirmation(for action: ArrayManagementAction) -> ArrayActionConfirmation? {
+        guard let profile, let name = reading?.name, let version = reading?.version, let arrayObservedAt,
+              case let .success(fingerprint) = arrayEligibility(action) else { return nil }
+        return ArrayActionConfirmation(origin: profile.origin, generation: generation, serverName: name,
+                                       serverVersion: version, action: action, fingerprint: fingerprint, observedAt: arrayObservedAt)
+    }
+
+    @discardableResult
+    func beginArrayAction(_ confirmation: ArrayActionConfirmation) -> Task<Void, Never>? {
+        guard let profile, let current = arrayConfirmation(for: confirmation.action),
+              current.generation == confirmation.generation, current.origin == confirmation.origin,
+              current.serverName == confirmation.serverName, current.serverVersion == confirmation.serverVersion,
+              current.fingerprint == confirmation.fingerprint,
+              (0..<10).contains(arrayDependencies.monotonicNow() - confirmation.observedAt) else { return nil }
+        let writer = UUID()
+        arrayWriter = writer
+        arrayRecovery = nil
+        arrayActivity = .init(action: confirmation.action, phase: .preflight)
+        supersedeDashboardRead()
+        let task = Task {
+            defer {
+                if self.arrayWriter == writer {
+                    self.arrayWriter = nil
+                    self.arrayWriteTask = nil
+                    self.arrayHasDispatched = false
+                }
+            }
+            await self.runArrayAction(confirmation, for: profile, writer: writer)
+            if self.generation == confirmation.generation, self.arrayWriter == writer,
+               self.arrayActivity?.phase.isPending == true {
+                self.arrayObservedAt = nil
+                self.arrayActivity = .init(action: confirmation.action, phase: self.arrayHasDispatched
+                    ? .unconfirmed(.readbackUnavailable, lastObserved: nil) : .evidenceChanged)
+            }
+        }
+        arrayWriteTask = task
+        return task
+    }
+
+    private func supersedeDashboardRead() {
+        dashboardRead?.cancel()
+        dashboardRead = nil
+        dashboardRevision = UUID()
+        arrayObservedAt = nil
+        isRefreshing = false
+    }
+
+    private struct DashboardObservation {
+        let revision: UUID
+        let result: Result<DashboardReading, Error>
+        var reading: DashboardReading? { try? result.get() }
+    }
+
+    private func readDashboard(
+        for profile: ServerProfile, generation requestedGeneration: UUID, deadline: ArrayOperationDeadline,
+        allowsFallback: Bool
+    ) async -> DashboardObservation? {
+        guard generation == requestedGeneration, !Task.isCancelled else { return nil }
+        let revision = UUID()
+        dashboardRevision = revision
+        isRefreshing = true
+        let read = arrayDependencies.read
+        let task = Task {
+            try await deadline.run { try await read(profile, deadline, allowsFallback) }
+        }
+        dashboardRead = task
+        let result = await withTaskCancellationHandler {
+            await task.result
+        } onCancel: {
+            task.cancel()
+        }
+        guard generation == requestedGeneration, revision == dashboardRevision else { return nil }
+        dashboardRead = nil
+        isRefreshing = false
+        guard !Task.isCancelled else {
+            arrayObservedAt = nil
+            return nil
+        }
+        switch result {
+        case let .success(fresh):
             reading = fresh
             refreshError = nil
-        } catch is CancellationError {
-            return
-        } catch {
-            guard generation == requestedGeneration, !Task.isCancelled else { return }
-            refreshError = error.localizedDescription
+            arrayObservedAt = fresh.array.management == nil ? nil : arrayDependencies.monotonicNow()
+        case let .failure(error):
+            arrayObservedAt = nil
+            if !(error is CancellationError) { refreshError = error.localizedDescription }
         }
+        return DashboardObservation(revision: revision, result: result)
+    }
+
+    private func runArrayAction(
+        _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID
+    ) async {
+        let action = confirmation.action
+        let requestedGeneration = confirmation.generation
+        let deadline = ArrayOperationDeadline(seconds: 10)
+        func inScope() -> Bool {
+            generation == requestedGeneration && arrayWriter == writer && !Task.isCancelled
+        }
+
+        var preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
+                                            allowsFallback: true)
+        guard inScope() else { return }
+        var problem = arrayPreflightProblem(preflight, confirmation: confirmation)
+        if problem == nil, action.requiresActiveRun {
+            let age = arrayDependencies.monotonicNow() - confirmation.observedAt
+            if age <= 1 {
+                do {
+                    let sleep = arrayDependencies.sleep
+                    try await deadline.run { try await sleep(1.01 - age) }
+                } catch {
+                    if inScope() { arrayActivity = .init(action: action, phase: .evidenceChanged) }
+                    return
+                }
+                preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
+                                                allowsFallback: false)
+                guard inScope() else { return }
+                problem = arrayPreflightProblem(preflight, confirmation: confirmation)
+                if arrayDependencies.monotonicNow() - confirmation.observedAt <= 1 { problem = .evidenceChanged }
+            }
+        }
+
+        guard inScope(), dashboardRevision == preflight?.revision,
+              (try? deadline.remaining()) != nil, problem == nil else {
+            if inScope() { arrayActivity = .init(action: action, phase: problem ?? .evidenceChanged) }
+            return
+        }
+
+        let dispatchedAt = arrayDependencies.wallNow()
+        arrayObservedAt = nil
+        arrayHasDispatched = true
+        arrayActivity = .init(action: action, phase: .submitting)
+        let delivery = await arrayDependencies.write(action, profile)
+        guard inScope() else { return }
+        switch delivery {
+        case .rejectedKey, .writePermission:
+            arrayActivity = .init(action: action, phase: delivery == .rejectedKey ? .rejectedKey : .writePermission)
+        case .acknowledged, .ambiguous:
+            arrayActivity = .init(action: action, phase: .checking)
+            await verifyArray(confirmation, for: profile, writer: writer, dispatchedAt: dispatchedAt, delivery: delivery)
+        }
+    }
+
+    private func arrayPreflightProblem(
+        _ observation: DashboardObservation?, confirmation: ArrayActionConfirmation
+    ) -> ArrayActionActivity.Phase? {
+        if let observation, case let .failure(error) = observation.result {
+            if error as? UnraidError == .rejectedKey { return .rejectedKey }
+            if error as? UnraidError == .insufficientPermissions { return .readPermission([.array, .variables]) }
+        }
+        guard let reading = observation?.reading, reading.name == confirmation.serverName,
+              reading.version == confirmation.serverVersion,
+              let evidence = reading.array.management else { return .evidenceChanged }
+        let eligibility = arrayEligibility(confirmation.action, in: reading, evidence: evidence)
+        switch eligibility {
+        case let .success(fingerprint) where fingerprint == confirmation.fingerprint: return nil
+        case let .failure(.readGrant(grants)): return .readPermission(grants)
+        default: return .evidenceChanged
+        }
+    }
+
+    private struct ArrayRecovery {
+        var readback: ArrayReadback
+        let ambiguousDelivery: Bool
+        var awaitsStableState = true
+        var lastStable: StableArrayReading?
+    }
+
+    private struct StableArrayReading: Equatable {
+        let mode: ArrayOperatingMode
+        let work: ArrayDiskWork
+        let run: ParityRunIdentity?
+    }
+
+    private func verifyArray(
+        _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID,
+        dispatchedAt: Date, delivery: ArraySubmission
+    ) async {
+        let action = confirmation.action
+        let requestedGeneration = confirmation.generation
+        let end = ArrayOperationDeadline(seconds: action.verificationBudget)
+        var readback = ArrayReadback(confirmation: confirmation, dispatchedAt: dispatchedAt,
+                                     lastVerificationTime: arrayDependencies.wallNow().addingTimeInterval(action.verificationBudget))
+        var lastObserved: String?
+        var reason: ArrayUnconfirmedReason = .budgetExhausted
+        for attempt in 0..<action.verificationAttempts {
+            guard generation == requestedGeneration, arrayWriter == writer, !Task.isCancelled,
+                  let remaining = try? end.remaining(), remaining > 0 else { break }
+            let observationDeadline = ArrayOperationDeadline(seconds: min(remaining, 5))
+            let observation = await readDashboard(for: profile, generation: requestedGeneration,
+                                                  deadline: observationDeadline, allowsFallback: action.isArrayTransition)
+            guard generation == requestedGeneration, arrayWriter == writer, !Task.isCancelled,
+                  dashboardRevision == observation?.revision else { return }
+            if let observation, case let .failure(error) = observation.result {
+                let failure = error as? UnraidError
+                if failure == .rejectedKey {
+                    arrayActivity = .init(action: action, phase: .rejectedKey)
+                    reason = .readbackUnavailable
+                    break
+                }
+                if failure == .insufficientPermissions {
+                    arrayActivity = .init(action: action, phase: .readPermission([.array, .variables]))
+                    reason = .readbackUnavailable
+                    break
+                }
+            }
+            if let evidence = observation?.reading?.array.management {
+                lastObserved = "\(evidence.mode.rawValue) · \(evidence.work.title)"
+                if !evidence.grants.isEmpty, evidence.mode == .unknown || evidence.work == .unknown
+                    || (!action.isArrayTransition && evidence.reconciledMembers == nil) {
+                    arrayActivity = .init(action: action, phase: .readPermission(evidence.grants))
+                    reason = .readbackUnavailable
+                    break
+                }
+            }
+            let result = await arrayResult(&readback, observation: observation, for: profile, deadline: observationDeadline)
+            guard generation == requestedGeneration, arrayWriter == writer, !Task.isCancelled,
+                  dashboardRevision == observation?.revision else { return }
+            if let result {
+                arrayActivity = .init(action: action, phase: .verified(result, ambiguousDelivery: delivery == .ambiguous))
+                return
+            }
+            guard attempt + 1 < action.verificationAttempts, let remaining = try? end.remaining() else { break }
+            do {
+                let delay = min(action.verificationDelay(after: attempt), remaining)
+                try await arrayDependencies.sleep(delay)
+            } catch {
+                break
+            }
+        }
+        guard generation == requestedGeneration, arrayWriter == writer else { return }
+        readback.resetTransitions()
+        arrayRecovery = ArrayRecovery(readback: readback, ambiguousDelivery: delivery == .ambiguous)
+        arrayObservedAt = nil
+        if arrayActivity?.phase.isPending == true {
+            arrayActivity = .init(action: action, phase: .unconfirmed(reason, lastObserved: lastObserved))
+        }
+    }
+
+    private func arrayResult(
+        _ readback: inout ArrayReadback, observation: DashboardObservation?, for profile: ServerProfile,
+        deadline: ArrayOperationDeadline
+    ) async -> ArrayVerifiedResult? {
+        guard let result = readback.observe(observation?.reading, at: arrayDependencies.wallNow()) else { return nil }
+        // An immediately terminal Start needs corroboration when no running sample was observed.
+        guard result == .parityFinished, readback.confirmation.action == .startParity else { return result }
+        guard let start = observation?.reading?.array.management?.parity.started,
+              let end = observation?.reading?.array.management?.parity.ended else { return nil }
+        let load = arrayDependencies.history
+        guard let history = try? await deadline.run({ try await load(profile, deadline) }),
+              !history.isPartial else { return nil }
+        let matching = history.rows.filter { $0.date.timeIntervalSince1970 == TimeInterval(start) }
+        guard matching.count == 1, let row = matching.first, row.status == .completed,
+              row.durationSeconds == end - start else { return nil }
+        return result
+    }
+
+    private func reconcileArray(after observation: DashboardObservation?, for profile: ServerProfile,
+                                generation requestedGeneration: UUID) async {
+        guard var recovery = arrayRecovery, arrayWriter == nil,
+              let observation, dashboardRevision == observation.revision else { return }
+        let result = await arrayResult(&recovery.readback, observation: observation, for: profile, deadline: .init(seconds: 5))
+        guard generation == requestedGeneration, dashboardRevision == observation.revision, arrayWriter == nil,
+              !Task.isCancelled else { return }
+        if let result {
+            arrayActivity = .init(action: recovery.readback.confirmation.action,
+                                  phase: .verified(result, ambiguousDelivery: recovery.ambiguousDelivery))
+            arrayRecovery = nil
+            return
+        }
+        guard let fresh = observation.reading, let evidence = fresh.array.management else {
+            recovery.lastStable = nil
+            recovery.awaitsStableState = true
+            arrayRecovery = recovery
+            return
+        }
+        let run = evidence.activeRun(observedAt: arrayDependencies.wallNow())
+        let stable = StableArrayReading(mode: evidence.mode, work: evidence.work, run: run)
+        let hasEligibleAction = ArrayManagementAction.allCases.contains {
+            if case .success = arrayEligibility($0, in: fresh, evidence: evidence) { true } else { false }
+        }
+        recovery.awaitsStableState = !hasEligibleAction || recovery.lastStable != stable
+        recovery.lastStable = hasEligibleAction ? stable : nil
+        arrayRecovery = recovery
     }
 
     func removeProfile() throws {
@@ -521,6 +836,10 @@ final class FunraidState {
 
     func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
+        supersedeDashboardRead()
+        if !arrayHasDispatched { arrayWriteTask?.cancel() }
+        arrayActivity = nil
+        arrayRecovery = nil
         dockerActionTask?.cancel()
         dockerActionTask = nil
         dockerActivity = nil
@@ -555,6 +874,7 @@ final class FunraidState {
         dockerIcons.reset()
         self.profile = profile
         self.reading = reading
+        arrayObservedAt = reading?.array.management == nil ? nil : arrayDependencies.monotonicNow()
         refreshError = nil
         isRefreshing = false
     }
