@@ -36,6 +36,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 
 **Docker actions (v0.19.0).** Start, stop, and update eligible containers, verify the new image after an update, and open the reported Web UI in a browser. Live writes were verified on Unraid 7.4.1. [Docker actions design and verification](designs/funraid-docker-actions.md#release-verification-results)
 
+**Array Management (planned v0.20.0, build 22).** Review array mode and disk work from **Dashboard → Storage → Array Management**. Array Start and Stop and Parity Check Start, Pause, Resume and Cancel are individually gated on the verified server contract and postconditions. Use WebGUI Array Operation for actions unavailable in Funraid. At release, record the enabled subset, supported versions and deferred cases here. [Array Management design](designs/funraid-array-management.md) · [Implementation and release plan](designs/funraid-array-management-implementation-plan.md)
+
 ## Iteration loop
 
 | Step | Work and completion evidence |
