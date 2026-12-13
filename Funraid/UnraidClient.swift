@@ -38,13 +38,25 @@ enum UnraidError: LocalizedError, Equatable {
 
 struct UnraidClient: Sendable {
     private let session: URLSession
+    private let dockerUpdateSession: URLSession
+
+    enum DockerTimeout: TimeInterval {
+        case standard = 15
+        case update = 300
+    }
 
     init(configuration: URLSessionConfiguration = .ephemeral) {
-        configuration.timeoutIntervalForRequest = 15
-        configuration.timeoutIntervalForResource = 15
+        configuration.timeoutIntervalForRequest = DockerTimeout.standard.rawValue
+        configuration.timeoutIntervalForResource = DockerTimeout.standard.rawValue
         configuration.httpShouldSetCookies = false
         configuration.urlCredentialStorage = nil
         session = URLSession(configuration: configuration, delegate: RejectRedirects(), delegateQueue: nil)
+
+        // URLSession copies its configuration when it is created.
+        let updateConfiguration = session.configuration
+        updateConfiguration.timeoutIntervalForRequest = DockerTimeout.update.rawValue
+        updateConfiguration.timeoutIntervalForResource = DockerTimeout.update.rawValue
+        dockerUpdateSession = URLSession(configuration: updateConfiguration, delegate: RejectRedirects(), delegateQueue: nil)
     }
 
     func dashboard(for profile: ServerProfile) async throws -> DashboardReading {
@@ -242,7 +254,7 @@ struct UnraidClient: Sendable {
     ) async throws -> (response: Response, status: Int) {
         let selection = DockerOptionalField.allCases.filter { !fields.contains($0) }.map(\.rawValue)
         let query = "query FunraidDockerContainers { docker { containers { id names state autoStart \(selection.joined(separator: " ")) } } }"
-        let (data, status) = try await execute(Self.request(for: profile, query: query))
+        let (data, status) = try await execute(Self.request(for: profile, query: query), dockerTimeout: .standard)
         switch status {
         case 200, 400: break
         case 300..<400: throw UnraidError.redirected
@@ -263,7 +275,50 @@ struct UnraidClient: Sendable {
         return (response, status)
     }
 
-    private func execute(_ request: URLRequest) async throws -> (Data, Int) {
+    func performDockerAction(_ action: DockerAction, id: String, for profile: ServerProfile) async throws -> DockerAcknowledgment {
+        let fields = action == .update ? "id names state imageId" : "id state"
+        let query = """
+            mutation \(action.operation)($id: PrefixedID!) {
+              docker { \(action.field)(id: $id) { \(fields) } }
+            }
+            """
+        let (response, acceptsData) = try await featureResponse(
+            DockerMutationResponse.self, for: profile, query: query, variables: DockerActionVariables(id: id),
+            permission: DockerActionError.writePermissionRequired, unavailable: DockerActionError.unconfirmed,
+            dockerTimeout: action == .update ? .update : .standard
+        )
+        if response.errors?.contains(where: { $0.code == "UNAUTHENTICATED" }) == true {
+            throw UnraidError.rejectedKey
+        }
+        let path: [GraphQLPath] = ["docker", .field(action.field)]
+        if response.errors?.contains(where: { $0.deniesAccess && ($0.path == ["docker"] || $0.path == path) }) == true {
+            throw DockerActionError.writePermissionRequired
+        }
+        guard acceptsData,
+              let container = response.data?.docker?[action.field]?.value,
+              let returnedID = DockerContainer.nonblank(response.available(container.id?.value, at: path + ["id"])) else {
+            throw DockerActionError.unconfirmed
+        }
+        let state = DockerContainer.State(apiValue: response.available(container.state?.value, at: path + ["state"]))
+        let name = DockerContainer.normalizedPrimaryName(response.available(
+            container.names?.value?.first?.value, at: path + ["names", .index(0)]
+        ))
+        let imageID = DockerContainer.nonblank(response.available(container.imageId?.value, at: path + ["imageId"]))
+        let isComplete = response.errors?.isEmpty != false && state != .unknown &&
+            (action != .update || imageID != nil)
+        if action == .update {
+            // Preserve an exact replacement identity even when the response lacks verification evidence.
+            guard name != nil else { throw DockerActionError.unconfirmed }
+        } else if !isComplete {
+            throw DockerActionError.unconfirmed
+        }
+        return DockerAcknowledgment(id: returnedID, primaryName: name, imageID: imageID, isComplete: isComplete)
+    }
+
+    private func execute(_ request: URLRequest, dockerTimeout: DockerTimeout? = nil) async throws -> (Data, Int) {
+        var request = request
+        if let dockerTimeout { request.timeoutInterval = dockerTimeout.rawValue }
+        let session = dockerTimeout == .update ? dockerUpdateSession : session
         let (data, response): (Data, URLResponse)
         do {
             (data, response) = try await session.data(for: request)
@@ -284,9 +339,10 @@ struct UnraidClient: Sendable {
     func featureResponse<Envelope: Decodable>(
         _ type: Envelope.Type, for profile: ServerProfile, query: String, variables: (any Encodable)? = nil,
         permission: any Error, unavailable: any Error,
-        maxResponseBytes: Int? = nil
+        maxResponseBytes: Int? = nil, dockerTimeout: DockerTimeout? = nil
     ) async throws -> (envelope: Envelope, acceptsData: Bool) {
-        let (data, status) = try await execute(Self.request(for: profile, query: query, variables: variables))
+        let (data, status) = try await execute(Self.request(for: profile, query: query, variables: variables),
+                                               dockerTimeout: dockerTimeout)
         switch status {
         case 200, 400: break
         case 300..<400: throw UnraidError.redirected
@@ -371,6 +427,9 @@ struct UnraidClient: Sendable {
     private enum DockerOptionalField: String, CaseIterable {
         case iconUrl
         case isUpdateAvailable
+        case webUiUrl
+        case imageId
+        case isOrphaned
     }
 
     private static func rejectedDockerFields(in errors: [GraphQLFailure]?) -> Set<DockerOptionalField>? {
@@ -428,6 +487,30 @@ struct UnraidClient: Sendable {
 
     private struct NotificationActionVariables: Encodable {
         let id: String
+    }
+
+    private struct DockerActionVariables: Encodable {
+        let id: String
+    }
+
+    private struct DockerMutationResponse: Decodable {
+        let data: Values?
+        let errors: [GraphQLFailure]?
+
+        func available<Value>(_ value: Value?, at path: [GraphQLPath]) -> Value? {
+            GraphQLFailure.available(value, at: path, errors: errors)
+        }
+
+        struct Values: Decodable {
+            let docker: [String: Tolerant<Container>]?
+        }
+
+        struct Container: Decodable {
+            let id: Tolerant<String>?
+            let names: Tolerant<[Tolerant<String>]>?
+            let state: Tolerant<String>?
+            let imageId: Tolerant<String>?
+        }
     }
 
     // Decode one value or record without discarding its siblings if its type is unexpected.
@@ -1005,7 +1088,7 @@ struct UnraidClient: Sendable {
             var isPartial = errors?.contains(where: { $0.path?.starts(with: listPath) == true }) == true
             let containers = rows.enumerated().compactMap { offset, row -> DockerContainer? in
                 let path = listPath + [.index(offset)]
-                guard let row, let id = UnraidClient.nonEmpty(available(row.id, at: path + ["id"])),
+                guard let row, let id = DockerContainer.nonblank(available(row.id, at: path + ["id"])),
                       ids.insert(id).inserted else {
                     isPartial = true
                     return nil
@@ -1015,16 +1098,20 @@ struct UnraidClient: Sendable {
                     guard let candidate = UnraidClient.nonEmpty(candidate) else { return nil }
                     return UnraidClient.nonEmpty(candidate.hasPrefix("/") ? String(candidate.dropFirst()) : candidate)
                 }.first ?? "Unnamed container"
-                let iconURL = available(row.iconUrl, at: path + ["iconUrl"]).flatMap {
+                let iconURL = available(row.iconUrl?.value, at: path + ["iconUrl"]).flatMap {
                     URL(string: $0, encodingInvalidCharacters: false)
                 }
                 return DockerContainer(
                     id: id,
                     name: name,
                     state: .init(apiValue: available(row.state, at: path + ["state"])),
-                    update: .init(available: available(row.isUpdateAvailable, at: path + ["isUpdateAvailable"])),
+                    update: .init(available: available(row.isUpdateAvailable?.value, at: path + ["isUpdateAvailable"])),
                     autostart: .init(enabled: available(row.autoStart, at: path + ["autoStart"])),
-                    iconURL: iconURL.flatMap { DockerContainer.permitsIconURL($0, serverOrigin: serverOrigin) ? $0 : nil }
+                    iconURL: iconURL.flatMap { DockerContainer.permitsIconURL($0, serverOrigin: serverOrigin) ? $0 : nil },
+                    primaryName: DockerContainer.normalizedPrimaryName(names.first ?? nil),
+                    webUIURL: available(row.webUiUrl?.value, at: path + ["webUiUrl"]).flatMap(DockerContainer.webUIURL(from:)),
+                    imageID: DockerContainer.nonblank(available(row.imageId?.value, at: path + ["imageId"])),
+                    isOrphaned: available(row.isOrphaned?.value, at: path + ["isOrphaned"])
                 )
             }.sorted {
                 let order = $0.name.localizedStandardCompare($1.name)
@@ -1048,8 +1135,11 @@ struct UnraidClient: Sendable {
                 let names: [String?]?
                 let state: String?
                 let autoStart: Bool?
-                let iconUrl: String?
-                let isUpdateAvailable: Bool?
+                let iconUrl: Tolerant<String>?
+                let isUpdateAvailable: Tolerant<Bool>?
+                let webUiUrl: Tolerant<String>?
+                let imageId: Tolerant<String>?
+                let isOrphaned: Tolerant<Bool>?
             }
         }
 
