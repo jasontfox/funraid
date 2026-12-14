@@ -96,6 +96,11 @@ struct DashboardView: View {
                 LabeledValueRow("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
                 attachedDrives(for: array)
                 NavigationLink {
+                    ArrayManagementView(state: state)
+                } label: {
+                    Label("Array Management", systemImage: "internaldrive")
+                }
+                NavigationLink {
                     StorageDetailView(state: state)
                 } label: {
                     Label("Storage Detail", systemImage: "internaldrive")

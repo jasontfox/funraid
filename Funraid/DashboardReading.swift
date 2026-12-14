@@ -24,11 +24,14 @@ struct ArrayReading: Equatable, Sendable {
     let attachedDrives: [AttachedDrive]
     let hasCompleteDriveList: Bool
     let diskIssues: [DiskIssue]
+    let management: ArrayManagementEvidence?
 
     init(
         state: String?, arrayColor: String?, missingCount: Int?, disabledCount: Int?,
-        dataDrives: [AttachedDrive]?, parityDrives: [AttachedDrive]?
+        dataDrives: [AttachedDrive]?, parityDrives: [AttachedDrive]?,
+        management: ArrayManagementEvidence? = nil
     ) {
+        self.management = management
         self.missingCount = missingCount.flatMap { $0 >= 0 ? $0 : nil }
         // Unraid can count the unassigned Parity 2 slot as disabled even when the array is healthy.
         let hasUnassignedParityWarning = state == "STARTED"

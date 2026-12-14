@@ -41,6 +41,7 @@ final class DashboardReadingTests: XCTestCase {
             """
         let reading = try read(response)
 
+        XCTAssertNil(reading.array.management)
         XCTAssertEqual(reading.array.status, .started)
         XCTAssertEqual(reading.array.disabledCount, 0)
         XCTAssertTrue(reading.array.namedDiskIssues.isEmpty)
