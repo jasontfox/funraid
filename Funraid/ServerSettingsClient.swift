@@ -35,6 +35,8 @@ extension UnraidClient {
             throw UnraidError.rejectedKey
         } catch WebGUIThemeSaveIssue.permissionRequired {
             throw WebGUIThemeSaveIssue.permissionRequired
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw WebGUIThemeSaveIssue.unconfirmed
         }

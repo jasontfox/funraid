@@ -305,7 +305,7 @@ final class FunraidState {
                     self.arrayHasDispatched = false
                 }
             }
-            let preflightFailure = await self.runArrayAction(confirmation, for: profile, writer: writer, correct: correct)
+            let outcome = await self.runArrayAction(confirmation, for: profile, writer: writer, correct: correct)
             if self.generation == confirmation.generation, self.arrayWriter == writer,
                self.arrayActivity?.phase.isPending == true {
                 self.arrayObservedAt = nil
@@ -313,8 +313,9 @@ final class FunraidState {
                     ? .unconfirmed(.readbackUnavailable, lastObserved: nil) : .evidenceChanged)
             }
             guard self.generation == confirmation.generation, self.arrayWriter == writer, !Task.isCancelled,
+                  !outcome.transportCancelled,
                   let phase = self.arrayActivity?.phase else { return }
-            self.recordArrayResult(confirmation.action, phase: phase, preflightFailure: preflightFailure,
+            self.recordArrayResult(confirmation.action, phase: phase, preflightFailure: outcome.preflightFailure,
                                    generation: confirmation.generation)
         }
         arrayWriteTask = task
@@ -405,7 +406,7 @@ final class FunraidState {
 
     private func runArrayAction(
         _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID, correct: Bool
-    ) async -> DiagnosticCategory? {
+    ) async -> (preflightFailure: DiagnosticCategory?, transportCancelled: Bool) {
         let action = confirmation.action
         let requestedGeneration = confirmation.generation
         let deadline = ArrayOperationDeadline(seconds: 10)
@@ -415,7 +416,7 @@ final class FunraidState {
 
         var preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
                                             allowsFallback: true, recordsDiagnosticRead: false)
-        guard inScope() else { return nil }
+        guard inScope() else { return (nil, false) }
         var problem = arrayPreflightProblem(preflight, confirmation: confirmation)
         if problem == nil, action.requiresActiveRun, let first = preflight,
            first.startedAt - confirmation.observedAt <= 1 {
@@ -426,23 +427,23 @@ final class FunraidState {
                     try await deadline.run { try await sleep(delay) }
                 } catch {
                     if inScope() { arrayActivity = .init(action: action, phase: .evidenceChanged) }
-                    return nil
+                    return (nil, false)
                 }
             }
             preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
                                             allowsFallback: false, recordsDiagnosticRead: false)
-            guard inScope() else { return nil }
+            guard inScope() else { return (nil, false) }
             problem = arrayPreflightProblem(preflight, confirmation: confirmation)
             if let preflight, preflight.startedAt - confirmation.observedAt <= 1 { problem = .evidenceChanged }
         }
 
         guard inScope(), dashboardRevision == preflight?.revision,
               (try? deadline.remaining()) != nil, problem == nil else {
-            guard inScope() else { return nil }
+            guard inScope() else { return (nil, false) }
             arrayActivity = .init(action: action, phase: problem ?? .evidenceChanged)
             guard let preflight, dashboardRevision == preflight.revision,
-                  case let .failure(error) = preflight.result else { return nil }
-            return .classify(error)
+                  case let .failure(error) = preflight.result else { return (nil, false) }
+            return (.classify(error), false)
         }
 
         let dispatchedAt = arrayDependencies.wallNow()
@@ -450,16 +451,16 @@ final class FunraidState {
         arrayHasDispatched = true
         arrayActivity = .init(action: action, phase: .submitting)
         let delivery = await arrayDependencies.write(action, profile, correct)
-        guard inScope() else { return nil }
+        guard inScope() else { return (nil, false) }
         switch delivery {
         case .rejectedKey, .writePermission:
             arrayActivity = .init(action: action, phase: delivery == .rejectedKey ? .rejectedKey : .writePermission)
-        case .acknowledged, .ambiguous:
+        case .acknowledged, .ambiguous, .transportCancelled:
             arrayActivity = .init(action: action, phase: .checking)
             await verifyArray(confirmation, for: profile, writer: writer, dispatchedAt: dispatchedAt,
                               delivery: delivery, correct: correct)
         }
-        return nil
+        return (nil, delivery == .transportCancelled)
     }
 
     private func arrayPreflightProblem(
@@ -539,7 +540,7 @@ final class FunraidState {
             guard generation == requestedGeneration, arrayWriter == writer, !Task.isCancelled,
                   dashboardRevision == observation?.revision else { return }
             if let result {
-                arrayActivity = .init(action: action, phase: .verified(result, ambiguousDelivery: delivery == .ambiguous))
+                arrayActivity = .init(action: action, phase: .verified(result, ambiguousDelivery: delivery.isAmbiguous))
                 return
             }
             guard attempt + 1 < action.verificationAttempts, let remaining = try? end.remaining() else { break }
@@ -552,7 +553,7 @@ final class FunraidState {
         }
         guard generation == requestedGeneration, arrayWriter == writer else { return }
         readback.resetTransitions()
-        arrayRecovery = ArrayRecovery(readback: readback, ambiguousDelivery: delivery == .ambiguous)
+        arrayRecovery = ArrayRecovery(readback: readback, ambiguousDelivery: delivery.isAmbiguous)
         arrayObservedAt = nil
         if arrayActivity?.phase.isPending == true {
             arrayActivity = .init(action: action, phase: .unconfirmed(reason, lastObserved: lastObserved))
