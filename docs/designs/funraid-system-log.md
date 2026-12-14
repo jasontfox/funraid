@@ -14,7 +14,7 @@ Show the latest 25 available syslog lines in chronological file order. Keep the 
 
 1. Open **System Log** under **Server** to load the latest lines. Show earlier lines first within the excerpt. Use wrapped monospaced text and expose each line to VoiceOver. Explain if a long line was shortened.
 2. If Unraid does not list the current system log, show **Unraid did not report the system log**. An empty successful read says **No lines returned from the system log**. If metadata is missing or invalid or the request fails, show Retry. If the log exceeds 8 MiB, explain that Funraid skips large logs because the API scans the whole file.
-3. If refresh fails after a successful read, keep the snapshot and show **Stale · Last updated** with the original fetch time. For permission or key rejection, offer **Connection Settings**. Use a replacement key with Logs, Vars, Array and the grants needed by the features the user already uses. The README lists them per feature. [Connection setup](../../README.md#run-on-an-iphone)
+3. If refresh fails after a successful read, keep the snapshot and show **Stale · Last updated** with the original fetch time. For permission or key rejection, offer **Connection Settings**. Use a replacement key with Logs, Vars, Array and the grants needed by the features the user already uses. See [API permissions by feature](../../ARCHITECTURE.md#api-permissions). [Connection setup](../../README.md#run-on-an-iphone)
 
 ## Technical Plan
 
@@ -64,7 +64,7 @@ Support iOS 26 and Unraid 7.4.0 using API v4.37.11. Keep metadata and lines in m
 1. Register the model, client and tests and build the existing test target. Assert two requests to the saved HTTPS endpoint with its key for an eligible exact `syslog` entry, including at 8 MiB. Invalid or missing metadata and duplicate exact names return unavailable after one request. A missing exact name returns the unreported snapshot after one request. A file one byte over returns the oversized error after one request.
 2. Verify preserved file order, including Unicode and blank interior lines. Verify clipping to 1,024 UTF-8 bytes with replacement character for a split sequence, keeping the last 25 rows, and the shortened flag for either case. Accept an empty string, and reject missing, malformed or error-affected content. Reject response documents beyond 256 KiB before decode. Confirm Logs permission errors, key-rejection precedence, and unrelated path handling for both operations. Integrate the view and assert a failed refresh retains the snapshot and timestamp. Assert profile reset clears the snapshot and error.
 3. Run the shared Xcode scheme on iOS 26.5 and 27.2 via SSH. Compare at least five consecutive visible simulator lines with the live excerpt using an in-memory comparison. Report only the count and result. At the largest Dynamic Type size, check that a wrapped row retains its full accessible label and the view still scrolls. Verify the signed 0.12.0 build 12.
-4. Follow the [GitFlow sequence](../../README.md#branches). Publish the tested tree as GitHub source release `v0.12.0` and verify the develop sync.
+4. Follow the [GitFlow sequence](../../ARCHITECTURE.md#branches). Publish the tested tree as GitHub source release `v0.12.0` and verify the develop sync.
 
 [Consolidated EGM review](reviews/funraid-system-log/consolidated_review_report.md)
 
