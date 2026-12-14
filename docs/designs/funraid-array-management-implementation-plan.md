@@ -94,13 +94,21 @@ An earlier read-only comparison found the WebGUI Started with valid parity while
 | --- | --- |
 | Non-correcting Parity Start | The disposable wire trial sent `correct: false`. The new run showed `mdResyncCorr="0"` after about 2.03 seconds. The app still rejects Parity Start on the fixture's precondition evidence. |
 | Pause | After about 1.07 seconds the same start marker, parity date, action, slots and correction mode remained, with position retained and status `PAUSED`. The end marker advanced to a timestamp inside the observation window with exit `-4`. |
-| Resume | Progress continued from the stored position, but `sbSynced` and the parity date both moved to the dispatch second and the end marker reset to zero. The original same-marker contract could not confirm that result. The trial was not repeated. |
+| Resume | Progress continued from the stored position, but `sbSynced` and the parity date both moved to the dispatch second and the end marker reset to zero. The original same-marker contract could not confirm that result. |
 | Running Cancel | About 1.14 seconds after dispatch, the same run and action showed idle `CANCELLED` with exit `-4` and a fresh end marker. |
 | Paused Cancel | A separate trial independently observed a stable paused hold. One Cancel produced same-run idle `CANCELLED` with zero progress. The earlier positive Pause end marker and exit `-4` were retained. |
 
 The probes used scoped credentials with `ARRAY:READ_ANY` and `VARS:READ_ANY` for reads and `ARRAY:UPDATE_ANY` for authorized writes. No history corroboration was obtained. Array Stop and Start were not sent, and the operator declined a Maintenance Mode trial. The dev fixture was restored to Started/Normal and idle. All temporary keys were revoked and their absence independently verified. No production access occurred.
 
 Commit `18618c6` implements the observed Pause and Cancel shapes and addresses the peer review findings for stale, foreign and unknown evidence. The 31 targeted tests passed. Full-suite verification for that code remained pending when recorded. The real app HTTPS route was not exercised. All six writes remain disabled in the release capability map, and the scope decision for a partial v0.20.0 remains pending.
+
+### Follow-up correcting Start and Resume trials
+
+Approved follow-up trials on the disposable development server ran on Unraid 7.4.1 with API `4.37.12+023a3ca0` using a temporary scoped key. One correcting Start sent `correct: true`. Independent reads confirmed raw `mdResyncCorr="1"` while the GraphQL parity summary was null.
+
+A separate non-correcting run held at position 524300 while paused. On Resume, the start marker and matching status date advanced to the dispatch second, the end marker and exit reset to zero, and raw `mdResyncCorr` remained `"0"`. Position advanced to 668808 and then 726288 with the same check size, action, parity slot and member identities. Both runs were cancelled, the fixture returned to Started/Normal and idle, and the temporary key's absence was verified by name and ID. The trials were confined to the development server and parity operations.
+
+At source commit `45caf15eaa0640b71899e101aeb6d10055bff8dc`, 36 targeted tests and all 177 iOS 26.5 tests passed. The iOS 27.2 suite and the app's actual HTTPS GUI check were still pending. The fixture's disabled and invalid counts remained at 1 each, so it still failed the app's Parity Start eligibility checks. Ordinary Array Start and Stop remain unverified, and the release capability map remains empty.
 
 Start with narrowly scoped read-only GraphQL queries and WebGUI comparisons using a disposable `ARRAY:READ_ANY` plus `VARS:READ_ANY` key. Record scoped permission denial separately using a viewer key lacking the relevant read grant. Provision and use a separate admin-approved dev key with the minimum reads plus `ARRAY:UPDATE_ANY` only for explicitly authorized actions on this fixture. Do not attempt mutations to discover grants. Use secure credential storage and avoid live response dumps. Save redacted field shapes, observed transitions and history correlation with server times or relative time. Any write trial requires the operator-approved action list and baseline/restoration state. Restore only through approved operations and verify it from both sources.
 
