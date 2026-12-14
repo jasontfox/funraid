@@ -10,16 +10,14 @@ final class DiagnosticsStateTests: XCTestCase {
 
     func testStartupAndConnectionAcceptStagesAndResetProfile() async throws {
         let fresh = try ArrayManagementFixture.read()
-        var verificationError: UnraidError? = .rejectedKey
-        var failSave = true
-        var failDelete = true
+        let fixture = DiagnosticConnectionFixture()
         let state = FunraidState(
             diagnosticNow: { self.instant },
             loadProfile: { throw ProfileStoreError.read },
-            saveProfile: { _ in if failSave { throw ProfileStoreError.write } },
-            deleteProfile: { if failDelete { throw ProfileStoreError.remove } },
+            saveProfile: { _ in if fixture.failSave { throw ProfileStoreError.write } },
+            deleteProfile: { if fixture.failDelete { throw ProfileStoreError.remove } },
             verifyConnection: { _ in
-                if let verificationError { throw verificationError }
+                if let error = fixture.verificationError { throw error }
                 return fresh
             }
         )
@@ -34,7 +32,7 @@ final class DiagnosticsStateTests: XCTestCase {
         await expectFailure(UnraidError.rejectedKey) {
             try await state.connect(address: self.profile.origin.absoluteString, enteredKey: self.profile.apiKey)
         }
-        verificationError = nil
+        fixture.verificationError = nil
         do {
             try await state.connect(address: profile.origin.absoluteString, enteredKey: profile.apiKey)
             XCTFail("Expected a save failure")
@@ -51,7 +49,7 @@ final class DiagnosticsStateTests: XCTestCase {
             "Connection / Remove profile / Local profile storage"
         ])
 
-        failSave = false
+        fixture.failSave = false
         try await state.connect(address: profile.origin.absoluteString, enteredKey: profile.apiKey)
         XCTAssertNotEqual(generation, state.generation)
         XCTAssertNil(state.startupError)
@@ -60,7 +58,7 @@ final class DiagnosticsStateTests: XCTestCase {
         XCTAssertThrowsError(try state.removeProfile())
         XCTAssertEqual(state.generation, connectedGeneration)
         assertRows(state, ["Connection / Remove profile / Local profile storage"])
-        failDelete = false
+        fixture.failDelete = false
         try state.removeProfile()
         XCTAssertNotEqual(state.generation, connectedGeneration)
         assertRows(state, [])
@@ -453,6 +451,13 @@ final class DiagnosticsStateTests: XCTestCase {
         let task = try XCTUnwrap(state.beginArrayAction(confirmation))
         await task.value
     }
+}
+
+@MainActor
+private final class DiagnosticConnectionFixture {
+    var verificationError: UnraidError? = .rejectedKey
+    var failSave = true
+    var failDelete = true
 }
 
 private actor DiagnosticReadScript<Value: Sendable> {
