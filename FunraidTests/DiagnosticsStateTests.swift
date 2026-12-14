@@ -71,7 +71,7 @@ final class DiagnosticsStateTests: XCTestCase {
         let fresh = try ArrayManagementFixture.read()
         let verification = HeldTestOperation<Result<DashboardReading, UnraidError>>()
         let dashboard = HeldTestOperation<Result<DashboardReading, UnraidError>>()
-        let script = DiagnosticReadScript([
+        let script = DiagnosticReadScript<DashboardReading>([
             { try await dashboard.run().get() }, { throw UnraidError.timedOut }, { fresh }
         ])
         let state = FunraidState(
@@ -170,7 +170,7 @@ final class DiagnosticsStateTests: XCTestCase {
         let superseded = HeldTestOperation<Result<NotificationsReading, UnraidError>>()
         let previousProfile = HeldTestOperation<Result<NotificationsReading, UnraidError>>()
         let usable = NotificationsReading(unread: nil, archive: nil, fetchedAt: .distantPast)
-        let script = DiagnosticReadScript([
+        let script = DiagnosticReadScript<NotificationsReading>([
             { try await held.run().get() }, { try await superseded.run().get() }, { usable },
             { throw CancellationError() }, { throw URLError(.cancelled) }, { throw UnraidError.timedOut },
             { try await previousProfile.run().get() }
@@ -270,7 +270,7 @@ final class DiagnosticsStateTests: XCTestCase {
             (.markUnread, URLError(.cancelled), nil, [])
         ]
         for (move, writeError, readError, expected) in cases {
-            let script = DiagnosticReadScript([
+            let script = DiagnosticReadScript<NotificationsReading>([
                 { reading },
                 { if let readError { throw readError }; return reading },
                 { reading }
