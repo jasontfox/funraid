@@ -8,28 +8,7 @@ struct FunraidApp: App {
 
     var body: some Scene {
         WindowGroup {
-            NavigationStack {
-                Group {
-                    if state.isLoadingProfile {
-                        ProgressView("Loading connection")
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .background(Color.mochaBase)
-                    } else if state.profile == nil {
-                        ConnectionView(state: state)
-                    } else {
-                        DashboardView(state: state)
-                    }
-                }
-                .navigationTitle("Funraid")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .principal) { FunraidTitle() }
-                }
-                .toolbarBackground(Color.mochaBase, for: .navigationBar)
-            }
-            .tint(Color.mochaAccent)
-            .preferredColorScheme(.dark)
-            .task { await state.start() }
+            DiagnosticsRoot(state: state)
         }
     }
 }
@@ -37,8 +16,12 @@ struct FunraidApp: App {
 @Observable
 @MainActor
 final class FunraidState {
-    private let store = ServerProfileStore()
-    private let client: UnraidClient
+    private let loadProfile: @MainActor () throws -> ServerProfile?
+    private let saveProfile: @MainActor (ServerProfile) throws -> Void
+    private let deleteProfile: @MainActor () throws -> Void
+    private let verifyConnection: @MainActor (ServerProfile) async throws -> DashboardReading
+    private let diagnosticNow: @MainActor () -> ContinuousClock.Instant
+    private var diagnosticHistory = DiagnosticHistory()
     private let arrayDependencies: ArrayManagementDependencies
     private var dashboardRead: Task<DashboardReading, Error>?
     private var dashboardRevision = UUID()
@@ -126,10 +109,20 @@ final class FunraidState {
         serverSettingsReader: (@Sendable (ServerSettingsGroup, ServerProfile) async throws -> ServerSettingsReading)? = nil,
         webGUIThemeWriter: (@Sendable (WebGUITheme, ServerProfile) async throws -> Void)? = nil,
         remoteAccessReader: (@Sendable (ServerProfile) async throws -> RemoteAccessReading)? = nil,
-        arrayDependencies: ArrayManagementDependencies? = nil
+        arrayDependencies: ArrayManagementDependencies? = nil,
+        diagnosticNow: @escaping @MainActor () -> ContinuousClock.Instant = { .now },
+        loadProfile: (@MainActor () throws -> ServerProfile?)? = nil,
+        saveProfile: (@MainActor (ServerProfile) throws -> Void)? = nil,
+        deleteProfile: (@MainActor () throws -> Void)? = nil,
+        verifyConnection: (@MainActor (ServerProfile) async throws -> DashboardReading)? = nil
     ) {
         let client = UnraidClient()
-        self.client = client
+        let store = ServerProfileStore()
+        self.loadProfile = loadProfile ?? { try store.load() }
+        self.saveProfile = saveProfile ?? { try store.save($0) }
+        self.deleteProfile = deleteProfile ?? { try store.remove() }
+        self.verifyConnection = verifyConnection ?? { try await client.dashboard(for: $0) }
+        self.diagnosticNow = diagnosticNow
         self.arrayDependencies = arrayDependencies ?? ArrayManagementDependencies(client: client)
         docker = FeatureLoad(read: dockerReader ?? { try await client.dockerContainers(for: $0) })
         self.dockerWriter = dockerWriter ?? { try await client.performDockerAction($0, id: $1, for: $2) }
@@ -153,35 +146,88 @@ final class FunraidState {
         serverSettings = Dictionary(uniqueKeysWithValues: ServerSettingsGroup.allCases.map { group in
             (group, FeatureLoad { profile in try await settingsReader(group, profile) })
         })
+        observeDiagnosticFailures(overview, as: .readOverview)
+        observeDiagnosticFailures(shares, as: .readShares)
+        observeDiagnosticFailures(plugins, as: .readPlugins)
+        observeDiagnosticFailures(virtualMachines, as: .readVirtualMachines)
+        observeDiagnosticFailures(docker, as: .readDocker)
+        observeDiagnosticFailures(storageDetail, as: .readStorage)
+        observeDiagnosticFailures(parityHistory, as: .readParityHistory)
+        observeDiagnosticFailures(notifications, as: .readNotifications)
+        observeDiagnosticFailures(networkInterfaces, as: .readNetworkInterfaces)
+        observeDiagnosticFailures(reportedServices, as: .readReportedServices)
+        observeDiagnosticFailures(power, as: .readPower)
+        observeDiagnosticFailures(systemLog, as: .readSystemLog)
+        observeDiagnosticFailures(bootDevices, as: .readBootDevices)
+        observeDiagnosticFailures(remoteAccess, as: .readRemoteAccess)
+        observeDiagnosticFailures(serverSettings[.identity], as: .readSettingsIdentity)
+        observeDiagnosticFailures(serverSettings[.license], as: .readSettingsLicense)
+        observeDiagnosticFailures(serverSettings[.time], as: .readSettingsTime)
+        observeDiagnosticFailures(serverSettings[.roles], as: .readSettingsRoles)
+        observeDiagnosticFailures(serverSettings[.webGUI], as: .readSettingsWebGUI)
+    }
+
+    var hasDiagnosticFailures: Bool { !diagnosticHistory.isEmpty }
+
+    func makeDiagnosticReport() -> DiagnosticReport {
+        diagnosticHistory.makeReport(environment: .current(), at: diagnosticNow())
+    }
+
+    private func observeDiagnosticFailures<Reading: Sendable>(
+        _ load: FeatureLoad<Reading>?, as operation: DiagnosticOperation
+    ) {
+        load?.onCommittedFailure = { [weak self] error in
+            guard let self else { return }
+            self.recordDiagnostic(operation, category: .classify(error), generation: self.generation)
+        }
+    }
+
+    private func recordDiagnostic(
+        _ operation: DiagnosticOperation, category: DiagnosticCategory?, generation requestedGeneration: UUID
+    ) {
+        guard generation == requestedGeneration, let category, !Task.isCancelled else { return }
+        diagnosticHistory.record(operation, category: category, at: diagnosticNow())
     }
 
     func start() async {
         guard !started else { return }
         started = true
+        let requestedGeneration = generation
         do {
-            profile = try store.load()
+            profile = try loadProfile()
             isLoadingProfile = false
             await refresh()
         } catch {
             startupError = error.localizedDescription
+            recordDiagnostic(.loadConnection, category: .classify(error), generation: requestedGeneration)
             isLoadingProfile = false
         }
     }
 
     func connect(address: String, enteredKey: String) async throws {
-        let origin = try ServerProfile.normalizedOrigin(address)
-        let key = enteredKey.trimmingCharacters(in: .whitespacesAndNewlines)
-        let candidate = try ServerProfile(
-            address: origin.absoluteString,
-            apiKey: key.isEmpty && profile?.origin == origin ? profile?.apiKey ?? "" : key
-        )
-        let fresh = try await client.dashboard(for: candidate)
-        guard fresh.version != nil else { throw UnraidError.unknownVersion }
-        try Task.checkCancellation()
-        try store.save(candidate)
+        let requestedGeneration = generation
+        var operation = DiagnosticOperation.validateConnection
+        do {
+            let origin = try ServerProfile.normalizedOrigin(address)
+            let key = enteredKey.trimmingCharacters(in: .whitespacesAndNewlines)
+            let candidate = try ServerProfile(
+                address: origin.absoluteString,
+                apiKey: key.isEmpty && profile?.origin == origin ? profile?.apiKey ?? "" : key
+            )
+            operation = .verifyConnection
+            let fresh = try await verifyConnection(candidate)
+            guard fresh.version != nil else { throw UnraidError.unknownVersion }
+            guard generation == requestedGeneration, !Task.isCancelled else { throw CancellationError() }
+            operation = .saveConnection
+            try saveProfile(candidate)
 
-        setProfile(candidate, reading: fresh)
-        startupError = nil
+            setProfile(candidate, reading: fresh)
+            startupError = nil
+        } catch {
+            guard generation == requestedGeneration, !Task.isCancelled else { throw CancellationError() }
+            recordDiagnostic(operation, category: .classify(error), generation: requestedGeneration)
+            throw error
+        }
     }
 
     func refresh() async {
@@ -259,16 +305,45 @@ final class FunraidState {
                     self.arrayHasDispatched = false
                 }
             }
-            await self.runArrayAction(confirmation, for: profile, writer: writer, correct: correct)
+            let outcome = await self.runArrayAction(confirmation, for: profile, writer: writer, correct: correct)
             if self.generation == confirmation.generation, self.arrayWriter == writer,
                self.arrayActivity?.phase.isPending == true {
                 self.arrayObservedAt = nil
                 self.arrayActivity = .init(action: confirmation.action, phase: self.arrayHasDispatched
                     ? .unconfirmed(.readbackUnavailable, lastObserved: nil) : .evidenceChanged)
             }
+            guard self.generation == confirmation.generation, self.arrayWriter == writer, !Task.isCancelled,
+                  !outcome.transportCancelled,
+                  let phase = self.arrayActivity?.phase else { return }
+            self.recordArrayResult(confirmation.action, phase: phase, preflightFailure: outcome.preflightFailure,
+                                   generation: confirmation.generation)
         }
         arrayWriteTask = task
         return task
+    }
+
+    private func recordArrayResult(
+        _ action: ArrayManagementAction, phase: ArrayActionActivity.Phase,
+        preflightFailure: DiagnosticCategory?, generation: UUID
+    ) {
+        let operation: DiagnosticOperation
+        switch action {
+        case .startArray: return
+        case .stopArray: operation = .stopArray
+        case .startParity: operation = .startParity
+        case .pauseParity: operation = .pauseParity
+        case .resumeParity: operation = .resumeParity
+        case .cancelParity: operation = .cancelParity
+        }
+        let category: DiagnosticCategory?
+        switch phase {
+        case .rejectedKey: category = .authentication
+        case .readPermission, .writePermission: category = .permissions
+        case .unconfirmed: category = .actionUnconfirmed
+        case .evidenceChanged: category = preflightFailure
+        default: return
+        }
+        recordDiagnostic(operation, category: category, generation: generation)
     }
 
     private func supersedeDashboardRead() {
@@ -288,7 +363,7 @@ final class FunraidState {
 
     private func readDashboard(
         for profile: ServerProfile, generation requestedGeneration: UUID, deadline: ArrayOperationDeadline,
-        allowsFallback: Bool
+        allowsFallback: Bool, recordsDiagnosticRead: Bool = true
     ) async -> DashboardObservation? {
         guard generation == requestedGeneration, !Task.isCancelled else { return nil }
         let revision = UUID()
@@ -319,14 +394,19 @@ final class FunraidState {
             arrayObservedAt = fresh.array.management == nil ? nil : arrayDependencies.monotonicNow()
         case let .failure(error):
             arrayObservedAt = nil
-            if !(error is CancellationError) { refreshError = error.localizedDescription }
+            if !(error is CancellationError) {
+                refreshError = error.localizedDescription
+                if recordsDiagnosticRead {
+                    recordDiagnostic(.readDashboard, category: .classify(error), generation: requestedGeneration)
+                }
+            }
         }
         return DashboardObservation(revision: revision, startedAt: startedAt, result: result)
     }
 
     private func runArrayAction(
         _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID, correct: Bool
-    ) async {
+    ) async -> (preflightFailure: DiagnosticCategory?, transportCancelled: Bool) {
         let action = confirmation.action
         let requestedGeneration = confirmation.generation
         let deadline = ArrayOperationDeadline(seconds: 10)
@@ -335,8 +415,8 @@ final class FunraidState {
         }
 
         var preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
-                                            allowsFallback: true)
-        guard inScope() else { return }
+                                            allowsFallback: true, recordsDiagnosticRead: false)
+        guard inScope() else { return (nil, false) }
         var problem = arrayPreflightProblem(preflight, confirmation: confirmation)
         if problem == nil, action.requiresActiveRun, let first = preflight,
            first.startedAt - confirmation.observedAt <= 1 {
@@ -347,20 +427,23 @@ final class FunraidState {
                     try await deadline.run { try await sleep(delay) }
                 } catch {
                     if inScope() { arrayActivity = .init(action: action, phase: .evidenceChanged) }
-                    return
+                    return (nil, false)
                 }
             }
             preflight = await readDashboard(for: profile, generation: requestedGeneration, deadline: deadline,
-                                            allowsFallback: false)
-            guard inScope() else { return }
+                                            allowsFallback: false, recordsDiagnosticRead: false)
+            guard inScope() else { return (nil, false) }
             problem = arrayPreflightProblem(preflight, confirmation: confirmation)
             if let preflight, preflight.startedAt - confirmation.observedAt <= 1 { problem = .evidenceChanged }
         }
 
         guard inScope(), dashboardRevision == preflight?.revision,
               (try? deadline.remaining()) != nil, problem == nil else {
-            if inScope() { arrayActivity = .init(action: action, phase: problem ?? .evidenceChanged) }
-            return
+            guard inScope() else { return (nil, false) }
+            arrayActivity = .init(action: action, phase: problem ?? .evidenceChanged)
+            guard let preflight, dashboardRevision == preflight.revision,
+                  case let .failure(error) = preflight.result else { return (nil, false) }
+            return (.classify(error), false)
         }
 
         let dispatchedAt = arrayDependencies.wallNow()
@@ -368,15 +451,16 @@ final class FunraidState {
         arrayHasDispatched = true
         arrayActivity = .init(action: action, phase: .submitting)
         let delivery = await arrayDependencies.write(action, profile, correct)
-        guard inScope() else { return }
+        guard inScope() else { return (nil, false) }
         switch delivery {
         case .rejectedKey, .writePermission:
             arrayActivity = .init(action: action, phase: delivery == .rejectedKey ? .rejectedKey : .writePermission)
-        case .acknowledged, .ambiguous:
+        case .acknowledged, .ambiguous, .transportCancelled:
             arrayActivity = .init(action: action, phase: .checking)
             await verifyArray(confirmation, for: profile, writer: writer, dispatchedAt: dispatchedAt,
                               delivery: delivery, correct: correct)
         }
+        return (nil, delivery == .transportCancelled)
     }
 
     private func arrayPreflightProblem(
@@ -426,7 +510,8 @@ final class FunraidState {
                   let remaining = try? end.remaining(), remaining > 0 else { break }
             let observationDeadline = ArrayOperationDeadline(seconds: min(remaining, 5))
             let observation = await readDashboard(for: profile, generation: requestedGeneration,
-                                                  deadline: observationDeadline, allowsFallback: action.isArrayTransition)
+                                                  deadline: observationDeadline, allowsFallback: action.isArrayTransition,
+                                                  recordsDiagnosticRead: false)
             guard generation == requestedGeneration, arrayWriter == writer, !Task.isCancelled,
                   dashboardRevision == observation?.revision else { return }
             if let observation, case let .failure(error) = observation.result {
@@ -455,7 +540,7 @@ final class FunraidState {
             guard generation == requestedGeneration, arrayWriter == writer, !Task.isCancelled,
                   dashboardRevision == observation?.revision else { return }
             if let result {
-                arrayActivity = .init(action: action, phase: .verified(result, ambiguousDelivery: delivery == .ambiguous))
+                arrayActivity = .init(action: action, phase: .verified(result, ambiguousDelivery: delivery.isAmbiguous))
                 return
             }
             guard attempt + 1 < action.verificationAttempts, let remaining = try? end.remaining() else { break }
@@ -468,7 +553,7 @@ final class FunraidState {
         }
         guard generation == requestedGeneration, arrayWriter == writer else { return }
         readback.resetTransitions()
-        arrayRecovery = ArrayRecovery(readback: readback, ambiguousDelivery: delivery == .ambiguous)
+        arrayRecovery = ArrayRecovery(readback: readback, ambiguousDelivery: delivery.isAmbiguous)
         arrayObservedAt = nil
         if arrayActivity?.phase.isPending == true {
             arrayActivity = .init(action: action, phase: .unconfirmed(reason, lastObserved: lastObserved))
@@ -526,7 +611,13 @@ final class FunraidState {
     }
 
     func removeProfile() throws {
-        try store.remove()
+        let requestedGeneration = generation
+        do {
+            try deleteProfile()
+        } catch {
+            recordDiagnostic(.removeConnection, category: .classify(error), generation: requestedGeneration)
+            throw error
+        }
         setProfile(nil, reading: nil)
     }
 
@@ -596,7 +687,10 @@ final class FunraidState {
         let requestedGeneration = confirmation.generation
         defer { if generation == requestedGeneration { dockerActionTask = nil } }
 
-        let preflight = await docker.refresh(for: profile, superseding: true)
+        var preflightFailure: DiagnosticCategory?
+        let preflight = await docker.refresh(for: profile, superseding: true, recordDiagnosticRead: false) {
+            preflightFailure = .classify($0)
+        }
         guard generation == requestedGeneration else { return }
         guard let preflight else {
             let issue: DockerActionActivity.Result
@@ -606,6 +700,9 @@ final class FunraidState {
             default: issue = .preflightFailed
             }
             dockerActivity?.phase = .result(issue)
+            if let preflightFailure {
+                recordDockerResult(action, result: issue, preflightFailure: preflightFailure, generation: requestedGeneration)
+            }
             return
         }
         guard let target = preflight.containers.first(where: { $0.id == container.id }),
@@ -616,6 +713,7 @@ final class FunraidState {
 
         dockerActivity?.phase = .writing
         let receipt: DockerAcknowledgment?
+        var writeCancelled = false
         do {
             receipt = try await dockerWriter(action, target.id, profile)
         } catch {
@@ -623,18 +721,45 @@ final class FunraidState {
             switch (error as? UnraidError, error as? DockerActionError) {
             case (.rejectedKey, _):
                 dockerActivity?.phase = .result(.rejectedKey)
+                recordDockerResult(action, result: .rejectedKey, generation: requestedGeneration)
                 return
             case (_, .writePermissionRequired):
                 dockerActivity?.phase = .result(.writePermissionRequired)
+                recordDockerResult(action, result: .writePermissionRequired, generation: requestedGeneration)
                 return
-            default: receipt = nil
+            default:
+                receipt = nil
+                writeCancelled = isDiagnosticCancellation(error)
             }
         }
         guard generation == requestedGeneration else { return }
         dockerActivity?.phase = .checkingResult
-        let fresh = await docker.refresh(for: profile, superseding: true)
+        let fresh = await docker.refresh(for: profile, superseding: true, recordDiagnosticRead: false)
         guard generation == requestedGeneration else { return }
-        dockerActivity?.phase = .result(dockerActionResult(action, target: target, receipt: receipt, fresh: fresh))
+        let result = dockerActionResult(action, target: target, receipt: receipt, fresh: fresh)
+        dockerActivity?.phase = .result(result)
+        guard !writeCancelled, dockerError.map(isDiagnosticCancellation) != true else { return }
+        recordDockerResult(action, result: result, generation: requestedGeneration)
+    }
+
+    private func recordDockerResult(
+        _ action: DockerAction, result: DockerActionActivity.Result,
+        preflightFailure: DiagnosticCategory? = nil, generation: UUID
+    ) {
+        let operation: DiagnosticOperation = switch action {
+        case .start: .dockerStart
+        case .stop: .dockerStop
+        case .update: .dockerUpdate
+        }
+        let category: DiagnosticCategory?
+        switch result {
+        case .rejectedKey, .unconfirmed(.refreshRejectedKey): category = .authentication
+        case .readPermissionRequired, .writePermissionRequired, .unconfirmed(.refreshDenied): category = .permissions
+        case .preflightFailed: category = preflightFailure
+        case .unconfirmed: category = .actionUnconfirmed
+        case .confirmed, .changedBeforeDispatch: return
+        }
+        recordDiagnostic(operation, category: category, generation: generation)
     }
 
     private func dockerActionResult(
@@ -722,6 +847,10 @@ final class FunraidState {
                     ? .rejectedKey
                     : (error as? NotificationActionError ?? .unconfirmed)
                 notificationActionError = failure
+                if failure != .staleSource, !isDiagnosticCancellation(error) {
+                    let operation: DiagnosticOperation = move == .archive ? .archiveNotification : .markNotificationUnread
+                    recordDiagnostic(operation, category: .classify(failure), generation: requestedGeneration)
+                }
                 if failure == .permissionRequired || failure == .rejectedKey { return }
             }
             guard generation == requestedGeneration, !Task.isCancelled else { return }
@@ -775,36 +904,49 @@ final class FunraidState {
                 if generation == requestedGeneration { webGUIThemeTask = nil }
             }
             guard generation == requestedGeneration, !Task.isCancelled else { return }
-            let preflight = await load.refresh(for: profile, superseding: true)
-            guard generation == requestedGeneration, !Task.isCancelled,
-                  case .webGUI(let currentTheme?) = preflight?.content else { return }
+            var preflightFailure: DiagnosticCategory?
+            let preflight = await load.refresh(for: profile, superseding: true, recordDiagnosticRead: false) {
+                preflightFailure = .classify($0)
+            }
+            guard generation == requestedGeneration, !Task.isCancelled else { return }
+            guard case .webGUI(let currentTheme?) = preflight?.content else {
+                recordDiagnostic(.saveWebGUITheme, category: preflightFailure, generation: requestedGeneration)
+                return
+            }
             guard currentTheme == baseline else {
                 webGUIThemeSaveIssue = .changedOnServer
                 return
             }
 
+            var writeCancelled = false
             do {
                 try await webGUIThemeWriter(selectedTheme, profile)
             } catch {
                 guard generation == requestedGeneration, !Task.isCancelled else { return }
                 if error as? WebGUIThemeSaveIssue == .permissionRequired {
                     webGUIThemeSaveIssue = .permissionRequired
+                    recordDiagnostic(.saveWebGUITheme, category: .permissions, generation: requestedGeneration)
                     return
                 }
                 if error as? UnraidError == .rejectedKey {
                     webGUIThemeSaveIssue = .rejectedKey
+                    recordDiagnostic(.saveWebGUITheme, category: .authentication, generation: requestedGeneration)
                     return
                 }
+                writeCancelled = isDiagnosticCancellation(error)
             }
 
             guard generation == requestedGeneration, !Task.isCancelled else { return }
-            let readback = await load.refresh(for: profile, superseding: true)
+            let readback = await load.refresh(for: profile, superseding: true, recordDiagnosticRead: false)
             guard generation == requestedGeneration, !Task.isCancelled else { return }
             if readback?.content == .webGUI(selectedTheme) {
                 webGUIThemeDraft = nil
                 savedWebGUIThemeNeedsReload = true
             } else {
                 webGUIThemeSaveIssue = .unconfirmed
+                if !writeCancelled, load.error.map(isDiagnosticCancellation) != true {
+                    recordDiagnostic(.saveWebGUITheme, category: .actionUnconfirmed, generation: requestedGeneration)
+                }
             }
         }
         webGUIThemeTask = task
@@ -853,6 +995,7 @@ final class FunraidState {
 
     func setProfile(_ profile: ServerProfile?, reading: DashboardReading?) {
         generation = UUID()
+        diagnosticHistory = DiagnosticHistory()
         supersedeDashboardRead()
         if !arrayHasDispatched { arrayWriteTask?.cancel() }
         pendingArrayConfirmation = nil

@@ -10,6 +10,7 @@ final class FeatureLoad<Reading: Sendable> {
 
     private(set) var reading: Reading?
     private(set) var error: (any Error)?
+    var onCommittedFailure: (@MainActor (any Error) -> Void)?
     var isLoading: Bool { task != nil }
 
     init(read: @escaping @Sendable (ServerProfile) async throws -> Reading) {
@@ -17,7 +18,11 @@ final class FeatureLoad<Reading: Sendable> {
     }
 
     @discardableResult
-    func refresh(for profile: ServerProfile?, superseding: Bool = false) async -> Reading? {
+    func refresh(
+        for profile: ServerProfile?, superseding: Bool = false,
+        recordDiagnosticRead: Bool = true,
+        onSuppressedFailure: (@MainActor (any Error) -> Void)? = nil
+    ) async -> Reading? {
         if let task, !superseding {
             return await task.value
         }
@@ -41,6 +46,10 @@ final class FeatureLoad<Reading: Sendable> {
                 guard revision == requestedRevision, !Task.isCancelled else { return nil }
                 if error is CancellationError, !superseding { return nil }
                 self.error = error
+                if !isDiagnosticCancellation(error) {
+                    let callback = recordDiagnosticRead ? onCommittedFailure : onSuppressedFailure
+                    callback?(error)
+                }
                 return nil
             }
         }
@@ -55,4 +64,8 @@ final class FeatureLoad<Reading: Sendable> {
         reading = nil
         error = nil
     }
+}
+
+func isDiagnosticCancellation(_ error: any Error) -> Bool {
+    error is CancellationError || (error as? URLError)?.code == .cancelled
 }
