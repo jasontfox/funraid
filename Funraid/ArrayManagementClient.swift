@@ -236,15 +236,18 @@ struct ArrayReadback {
               let prior = baseline.parity else { return nil }
 
         let active = evidence.activeRun(observedAt: observedAt)
-        let sameActiveRun = active != nil && active == baseline.run && evidence.parity.ended == prior.ended
+        let sameActiveRun = active != nil && active == baseline.run
         switch action {
         case .pauseParity:
             guard case .active(.parity, .paused) = evidence.work, sameActiveRun,
-                  evidence.parity.correcting == prior.correcting else { return nil }
+                  let correcting = prior.correcting, evidence.parity.correcting == correcting,
+                  let priorEnd = prior.ended, let end = evidence.parity.ended, end > priorEnd,
+                  let start = active?.started, end >= start, evidence.parity.exit == -4,
+                  withinDispatchWindow(end, at: observedAt) else { return nil }
             return .transitioned
         case .resumeParity:
             guard case .active(.parity, .running) = evidence.work, sameActiveRun,
-                  evidence.parity.correcting == false else { return nil }
+                  evidence.parity.ended == prior.ended, evidence.parity.correcting == false else { return nil }
             return .transitioned
         case .startParity:
             guard case let .idle(.parity(slots)) = baseline.work,
@@ -259,6 +262,16 @@ struct ArrayReadback {
             return .parityFinished
         case .cancelParity:
             guard let run = baseline.run, case .idle(.parity(run.slots)) = evidence.work else { return nil }
+            if case .active(.parity, .paused) = baseline.work {
+                // Cancelling paused work can preserve the marker written when the check was paused.
+                guard observedAt <= lastVerificationTime, prior.hasPauseMarker, let end = prior.ended,
+                      TimeInterval(end) < floor(dispatchedAt.timeIntervalSince1970),
+                      evidence.parity.status == "CANCELLED", evidence.parity.exit == -4,
+                      evidence.parity.started == run.started, evidence.parity.hasMatchingStart(observedAt: observedAt),
+                      evidence.parity.ended == end, let correcting = prior.correcting,
+                      evidence.parity.correcting == correcting else { return nil }
+                return .parityCancelled
+            }
             return terminal(evidence.parity, start: run.started, priorEnd: prior.ended, observedAt: observedAt)
         case .startArray, .stopArray:
             return nil

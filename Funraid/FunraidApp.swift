@@ -504,7 +504,10 @@ final class FunraidState {
             arrayRecovery = nil
             return
         }
-        guard let fresh = observation.reading, let evidence = fresh.array.management else {
+        guard let fresh = observation.reading,
+              fresh.name == recovery.readback.confirmation.serverName,
+              fresh.version == recovery.readback.confirmation.serverVersion,
+              let evidence = fresh.array.management else {
             recovery.lastStable = nil
             recovery.awaitsStableState = true
             arrayRecovery = recovery

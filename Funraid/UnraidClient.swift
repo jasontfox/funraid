@@ -1181,7 +1181,7 @@ struct UnraidClient: Sendable {
                 valid: variable("configValid", vars?.configValid),
                 reportsNoError: available(vars?.configError.isNull, at: ["vars", "configError"]) == true,
                 clean: variable("sbClean", vars?.sbClean),
-                dataCount: variable("mdNumDisks", vars?.mdNumDisks),
+                memberCount: variable("mdNumDisks", vars?.mdNumDisks),
                 missing: variable("mdNumMissing", vars?.mdNumMissing),
                 disabled: variable("mdNumDisabled", vars?.mdNumDisabled),
                 invalid: variable("mdNumInvalid", vars?.mdNumInvalid),

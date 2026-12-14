@@ -124,7 +124,7 @@ struct ArrayConfigurationEvidence: Equatable, Sendable {
     var valid: Bool?
     var reportsNoError = false
     var clean: Bool?
-    var dataCount: Int?
+    var memberCount: Int?
     var missing: Int?
     var disabled: Int?
     var invalid: Int?
@@ -149,6 +149,11 @@ struct ArrayParityEvidence: Equatable, Sendable {
     var ended: Int?
     var exit: Int64?
     var correcting: Bool?
+
+    var hasPauseMarker: Bool {
+        guard let started, started > 0, let ended else { return false }
+        return ended >= started && exit == -4
+    }
 
     func hasMatchingStart(observedAt: Date) -> Bool {
         guard let started, started > 0, let date else { return false }
@@ -198,9 +203,14 @@ struct ArrayManagementEvidence: Equatable, Sendable {
     }
 
     func activeRun(observedAt: Date) -> ParityRunIdentity? {
-        guard case let .active(.parity(slots), _) = work, parity.hasMatchingStart(observedAt: observedAt),
-              let started = parity.started, let ended = parity.ended, ended >= 0, ended < started,
+        guard case let .active(.parity(slots), phase) = work, parity.hasMatchingStart(observedAt: observedAt),
+              let started = parity.started, let ended = parity.ended, ended >= 0,
               supportsSlots(slots) else { return nil }
+        if ended >= started {
+            // Pausing can stamp an end marker while the check still retains its position.
+            guard phase == .paused, parity.hasPauseMarker,
+                  TimeInterval(ended) <= observedAt.timeIntervalSince1970 else { return nil }
+        }
         return ParityRunIdentity(started: started, slots: slots)
     }
 
@@ -210,8 +220,8 @@ struct ArrayManagementEvidence: Equatable, Sendable {
     }
 
     var reconciledMembers: [ArrayMember]? {
-        guard let members, let count = configuration.dataCount, count > 0,
-              members.filter({ if case .data = $0.slot { return true }; return false }).count == count,
+        guard let members, let count = configuration.memberCount, members.count == count,
+              members.contains(where: { if case .data = $0.slot { return true }; return false }),
               Set(members.map(\.slot)).count == members.count,
               Set(members.map(\.identity)).count == members.count else { return nil }
         return members
@@ -262,6 +272,13 @@ struct ArrayManagementEvidence: Equatable, Sendable {
                 return .failure(grants.isEmpty ? .parityEvidence : .readGrant(grants))
             }
             if action == .resumeParity, parity.correcting != false { return .failure(.correctionMode) }
+            if action == .pauseParity, parity.correcting == nil {
+                return .failure(grants.isEmpty ? .parityEvidence : .readGrant(grants))
+            }
+            if action == .cancelParity, phase == .paused,
+               !parity.hasPauseMarker || parity.correcting == nil || position.map({ $0 > 0 }) != true {
+                return .failure(grants.isEmpty ? .parityEvidence : .readGrant(grants))
+            }
             fingerprint.run = run
             fingerprint.parity = parity
             fingerprint.members = reconciledMembers

@@ -59,7 +59,8 @@ final class ArrayManagementReadingTests: XCTestCase {
         let identity = ArrayManagementFixture.capabilities
         for (overrides, array): ([String: Any], [String: Any]) in [
             (["mdNumDisabled": 1], [:]),
-            (["mdNumDisks": 2], [:]),
+            (["mdNumDisks": 1], [:]),
+            (["mdNumDisks": 3], [:]),
             (["configError": "INVALID"], [:]),
             (["mdResyncAction": "check Q"], [:]),
             ([:], ["parities": [["idx": 0, "status": "DISK_OK"]]]),
@@ -73,6 +74,33 @@ final class ArrayManagementReadingTests: XCTestCase {
         }
         let healthy = try XCTUnwrap(ArrayManagementFixture.read().array.management)
         XCTAssertNoThrow(try healthy.eligibility(.startParity, version: "7.4.1", at: .now, capabilities: identity).get())
+    }
+
+    func testActiveParityRequiresCompleteUniqueDataAndParityLists() throws {
+        let start = 1_797_219_516
+        let observedAt = Date(timeIntervalSince1970: Double(start + 5))
+        let running: [String: Any] = [
+            "mdResync": 16_777_184, "mdResyncDt": "2", "mdResyncPos": "169364", "sbSynced": start
+        ]
+        let parityStatus = ["status": "RUNNING", "date": "2026-12-14T03:38:36.000Z"]
+        for (overrides, array, expected): ([String: Any], [String: Any], ParityRunIdentity?) in [
+            ([:], [:], .init(started: start, slots: [.p])),
+            (["mdNumDisks": 1], [:], nil),
+            (["mdNumDisks": 3], [:], nil),
+            (["mdNumDisks": 1], ["disks": []], nil),
+            ([:], ["parities": NSNull()], nil),
+            ([:], ["parities": [["idx": 0, "status": "DISK_OK", "memberID": "fixture-data"]]], nil),
+            (["mdNumDisks": 3], ["parities": [
+                ["idx": 0, "status": "DISK_OK", "memberID": "fixture-parity"],
+                ["idx": 0, "status": "DISK_OK", "memberID": "fixture-duplicate"]
+            ]], nil)
+        ] {
+            let evidence = try XCTUnwrap(ArrayManagementFixture.read(
+                vars: running.merging(overrides) { _, override in override },
+                array: array.merging(["parityCheckStatus": parityStatus]) { _, status in status }
+            ).array.management)
+            XCTAssertEqual(evidence.activeRun(observedAt: observedAt), expected)
+        }
     }
 
     func testAbsentOrdinaryStartPredicatesGateStart() throws {
@@ -113,7 +141,7 @@ enum ArrayManagementFixture {
     static func packet(vars: [String: Any] = [:], array: [String: Any] = [:], errors: [[String: Any]] = []) throws -> Data {
         let variables: [String: Any] = [
             "name": "Fixture Tower", "version": "7.4.1", "mdState": "STARTED", "fsState": "Started", "startMode": "Normal",
-            "mdNumDisks": 1, "mdNumMissing": 0, "mdNumDisabled": 0, "mdNumNew": 0, "mdNumInvalid": 0, "mdNumErased": 0,
+            "mdNumDisks": 2, "mdNumMissing": 0, "mdNumDisabled": 0, "mdNumNew": 0, "mdNumInvalid": 0, "mdNumErased": 0,
             "mdResync": 0, "mdResyncPos": "0", "mdResyncDt": "0", "mdResyncSize": 10, "mdResyncAction": "check P",
             "mdResyncCorr": "0", "sbSynced": 0, "sbSynced2": 0, "sbSyncExit": "0", "sbClean": true, "configValid": true,
             "configError": NSNull()
