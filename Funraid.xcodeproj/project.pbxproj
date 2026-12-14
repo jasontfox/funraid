@@ -9,13 +9,19 @@
 		A10000000000000000000001 /* FunraidApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001 /* FunraidApp.swift */; };
 		A10000000000000000000002 /* ConnectionView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002 /* ConnectionView.swift */; };
 		A10000000000000000000003 /* DashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000003 /* DashboardView.swift */; };
+		A10000000000000000000053 /* ArrayManagementView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000053 /* ArrayManagementView.swift */; };
 		A10000000000000000000004 /* ServerProfile.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000004 /* ServerProfile.swift */; };
 		A10000000000000000000005 /* ServerProfileStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000005 /* ServerProfileStore.swift */; };
 		A10000000000000000000006 /* UnraidClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000006 /* UnraidClient.swift */; };
 		A10000000000000000000007 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000007 /* Assets.xcassets */; };
 		A10000000000000000000008 /* UnraidClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000009 /* UnraidClientTests.swift */; };
 		A10000000000000000000009 /* DashboardReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000C /* DashboardReading.swift */; };
+		A10000000000000000000052 /* ArrayManagementClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000052 /* ArrayManagementClient.swift */; };
+		A10000000000000000000050 /* ArrayManagementReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000050 /* ArrayManagementReading.swift */; };
 		A1000000000000000000000A /* DashboardReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* DashboardReadingTests.swift */; };
+		A10000000000000000000055 /* ArrayManagementStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000055 /* ArrayManagementStateTests.swift */; };
+		A10000000000000000000054 /* ArrayManagementClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000054 /* ArrayManagementClientTests.swift */; };
+		A10000000000000000000051 /* ArrayManagementReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000051 /* ArrayManagementReadingTests.swift */; };
 		A1000000000000000000000B /* DockerReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* DockerReading.swift */; };
 		A1000000000000000000000C /* DockerClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* DockerClientTests.swift */; };
 		A1000000000000000000000D /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* DockerView.swift */; };
@@ -84,6 +90,7 @@
 		A20000000000000000000001 /* FunraidApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FunraidApp.swift; sourceTree = "<group>"; };
 		A20000000000000000000002 /* ConnectionView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ConnectionView.swift; sourceTree = "<group>"; };
 		A20000000000000000000003 /* DashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardView.swift; sourceTree = "<group>"; };
+		A20000000000000000000053 /* ArrayManagementView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementView.swift; sourceTree = "<group>"; };
 		A20000000000000000000004 /* ServerProfile.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfile.swift; sourceTree = "<group>"; };
 		A20000000000000000000005 /* ServerProfileStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerProfileStore.swift; sourceTree = "<group>"; };
 		A20000000000000000000006 /* UnraidClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnraidClient.swift; sourceTree = "<group>"; };
@@ -93,7 +100,12 @@
 		A2000000000000000000000A /* Funraid.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Funraid.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000B /* FunraidTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FunraidTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A2000000000000000000000C /* DashboardReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardReading.swift; sourceTree = "<group>"; };
+		A20000000000000000000052 /* ArrayManagementClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementClient.swift; sourceTree = "<group>"; };
+		A20000000000000000000050 /* ArrayManagementReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000000D /* DashboardReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardReadingTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000055 /* ArrayManagementStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementStateTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000054 /* ArrayManagementClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementClientTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000051 /* ArrayManagementReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementReadingTests.swift; sourceTree = "<group>"; };
 		A2000000000000000000000E /* DockerReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000000F /* DockerClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerClientTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000010 /* DockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerView.swift; sourceTree = "<group>"; };
@@ -169,7 +181,10 @@
 				A20000000000000000000001 /* FunraidApp.swift */,
 				A20000000000000000000002 /* ConnectionView.swift */,
 				A20000000000000000000003 /* DashboardView.swift */,
+				A20000000000000000000053 /* ArrayManagementView.swift */,
 				A2000000000000000000000C /* DashboardReading.swift */,
+				A20000000000000000000052 /* ArrayManagementClient.swift */,
+				A20000000000000000000050 /* ArrayManagementReading.swift */,
 				A2000000000000000000000E /* DockerReading.swift */,
 				A20000000000000000000010 /* DockerView.swift */,
 				A20000000000000000000011 /* ServerOverviewReading.swift */,
@@ -222,6 +237,9 @@
 			children = (
 				A20000000000000000000009 /* UnraidClientTests.swift */,
 				A2000000000000000000000D /* DashboardReadingTests.swift */,
+				A20000000000000000000055 /* ArrayManagementStateTests.swift */,
+				A20000000000000000000054 /* ArrayManagementClientTests.swift */,
+				A20000000000000000000051 /* ArrayManagementReadingTests.swift */,
 				A2000000000000000000000F /* DockerClientTests.swift */,
 				A20000000000000000000013 /* ServerOverviewTests.swift */,
 				A20000000000000000000016 /* SharesTests.swift */,
@@ -326,7 +344,10 @@
 				A10000000000000000000001 /* FunraidApp.swift in Sources */,
 				A10000000000000000000002 /* ConnectionView.swift in Sources */,
 				A10000000000000000000003 /* DashboardView.swift in Sources */,
+				A10000000000000000000053 /* ArrayManagementView.swift in Sources */,
 				A10000000000000000000009 /* DashboardReading.swift in Sources */,
+				A10000000000000000000052 /* ArrayManagementClient.swift in Sources */,
+				A10000000000000000000050 /* ArrayManagementReading.swift in Sources */,
 				A1000000000000000000000B /* DockerReading.swift in Sources */,
 				A1000000000000000000000D /* DockerView.swift in Sources */,
 				A1000000000000000000000E /* ServerOverviewReading.swift in Sources */,
@@ -377,6 +398,9 @@
 			files = (
 				A10000000000000000000008 /* UnraidClientTests.swift in Sources */,
 				A1000000000000000000000A /* DashboardReadingTests.swift in Sources */,
+				A10000000000000000000055 /* ArrayManagementStateTests.swift in Sources */,
+				A10000000000000000000054 /* ArrayManagementClientTests.swift in Sources */,
+				A10000000000000000000051 /* ArrayManagementReadingTests.swift in Sources */,
 				A1000000000000000000000C /* DockerClientTests.swift in Sources */,
 				A10000000000000000000010 /* ServerOverviewTests.swift in Sources */,
 				A10000000000000000000013 /* SharesTests.swift in Sources */,
@@ -437,12 +461,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.19.0;
+				MARKETING_VERSION = 0.20.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
@@ -456,12 +480,12 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
-				CURRENT_PROJECT_VERSION = 21;
+				CURRENT_PROJECT_VERSION = 22;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = Funraid/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
-				MARKETING_VERSION = 0.19.0;
+				MARKETING_VERSION = 0.20.0;
 				PRODUCT_BUNDLE_IDENTIFIER = io.github.jasontfox.funraid;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
