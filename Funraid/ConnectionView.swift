@@ -78,6 +78,7 @@ struct ConnectionView: View {
 
     private func connect() {
         guard !isSubmitting else { return }
+        let submittedGeneration = state.generation
         let submittedAddress = address
         let submittedKey = apiKey
         isSubmitting = true
@@ -91,6 +92,7 @@ struct ConnectionView: View {
             } catch is CancellationError {
                 return
             } catch {
+                guard state.generation == submittedGeneration, !Task.isCancelled else { return }
                 errorMessage = error.localizedDescription
             }
         }
