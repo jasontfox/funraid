@@ -158,6 +158,7 @@ struct DashboardView: View {
             }
         }
         .toolbar {
+            FunraidTitleToolbarItem()
             ToolbarItemGroup(placement: .topBarTrailing) {
                 Button {
                     Task { await state.refresh() }

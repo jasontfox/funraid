@@ -1,6 +1,13 @@
 import SwiftUI
 
-struct FunraidTitle: View {
+struct FunraidTitleToolbarItem: ToolbarContent {
+    var body: some ToolbarContent {
+        ToolbarItem(placement: .topBarLeading) { FunraidTitle() }
+            .sharedBackgroundVisibility(.hidden)
+    }
+}
+
+private struct FunraidTitle: View {
     @ScaledMetric(relativeTo: .title) private var scaledWordmarkSize = 29.0
 
     var body: some View {
