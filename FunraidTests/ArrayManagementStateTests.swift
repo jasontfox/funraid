@@ -288,8 +288,26 @@ final class ArrayManagementStateTests: XCTestCase {
         XCTAssertEqual(readback.observe(resumed, at: observed), .transitioned)
     }
 
+    func testParityStartRejectsChangedSingleParityPreflight() async throws {
+        let vars = ArrayManagementFixture.singleParityCounters
+        let idle = try ArrayManagementFixture.read(vars: vars)
+        let changed = try [
+            ArrayManagementFixture.read(vars: vars.merging(["mdColor": "yellow-on"]) { _, value in value }),
+            ArrayManagementFixture.read()
+        ]
+        for preflight in changed {
+            let fixture = StateFixture([.success(preflight)])
+            let state = makeState(fixture, reading: idle, capabilities: .release)
+            try await approve(.startParity, state)
+            XCTAssertEqual(state.arrayActivity?.phase, .evidenceChanged)
+            let counts = await fixture.counts()
+            XCTAssertEqual(counts.writes, [])
+            XCTAssertEqual(counts.reads, 1)
+        }
+    }
+
     func testParityStartUsesOneExplicitCorrectionChoiceAndDefaultsOffOnReopen() async throws {
-        let idle = try ArrayManagementFixture.read()
+        let idle = try ArrayManagementFixture.read(vars: ArrayManagementFixture.singleParityCounters)
         for (selected, reported, delivery, expected) in [
             (nil as Bool?, "0", ArraySubmission.acknowledged, ArrayActionActivity.Phase.verified(.transitioned, ambiguousDelivery: false)),
             (true, "1", .ambiguous, .verified(.transitioned, ambiguousDelivery: true)),
@@ -299,7 +317,7 @@ final class ArrayManagementStateTests: XCTestCase {
         ] {
             let running = try parityReading(status: "RUNNING", marker: epoch, correction: reported)
             let fixture = StateFixture([.success(idle), .success(running)], submission: delivery)
-            let state = makeState(fixture, reading: idle)
+            let state = makeState(fixture, reading: idle, capabilities: .release)
             let dismissed = try XCTUnwrap(state.arrayConfirmation(for: .startParity))
             state.dismissArrayConfirmation(dismissed)
             XCTAssertNil(state.beginArrayAction(dismissed, correct: true))

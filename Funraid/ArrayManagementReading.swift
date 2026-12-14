@@ -132,7 +132,11 @@ struct ArrayConfigurationEvidence: Equatable, Sendable {
     var erased: Int?
 
     var healthy: Bool {
-        valid == true && reportsNoError && [missing, disabled, invalid, new, erased].allSatisfy { $0 == 0 }
+        validWithoutOtherDiskIssues && disabled == 0 && invalid == 0
+    }
+
+    var validWithoutOtherDiskIssues: Bool {
+        valid == true && reportsNoError && missing == 0 && new == 0 && erased == 0
     }
 }
 
@@ -186,6 +190,7 @@ struct ArrayManagementEvidence: Equatable, Sendable {
     var parity = ArrayParityEvidence()
     var configuration = ArrayConfigurationEvidence()
     var members: [ArrayMember]?
+    var arrayColor: String?
     var grants: Set<ArrayEvidenceGrant> = []
     // These predicates have no verified mapping in the public Array and Vars selections.
     var normalStartPath: NormalStartPath?
@@ -255,9 +260,20 @@ struct ArrayManagementEvidence: Equatable, Sendable {
         case .stopArray:
             break
         case .startArray, .startParity:
-            guard configuration.healthy, let members = reconciledMembers,
-                  members.allSatisfy({ $0.status == "DISK_OK" }) else {
+            guard let members = reconciledMembers, members.allSatisfy({ $0.status == "DISK_OK" }) else {
                 return .failure(grants.isEmpty ? .configuration : .readGrant(grants))
+            }
+            if !configuration.healthy {
+                // The unassigned second parity slot can increment both counters.
+                guard action == .startParity, work == .idle(.parity([.p])),
+                      arrayColor == "green-on",
+                      configuration.validWithoutOtherDiskIssues, configuration.disabled == 1,
+                      configuration.invalid == 1,
+                      members.contains(where: { $0.slot == .parity(0) }),
+                      !members.contains(where: { $0.slot == .parity(29) }) else {
+                    return .failure(grants.isEmpty ? .configuration : .readGrant(grants))
+                }
+                fingerprint.singleParityColor = arrayColor
             }
             fingerprint.configuration = configuration
             fingerprint.members = members
@@ -308,7 +324,9 @@ struct ArrayManagementEvidence: Equatable, Sendable {
 struct ArrayManagementCapabilities: Sendable {
     // Exact versions only. A version belongs here once its action-specific field mappings,
     // effective API pairing, and transition have been verified.
-    static let release = Self(actionsByVersion: [:])
+    static let release = Self(actionsByVersion: [
+        "7.4.1": [.startParity, .pauseParity, .resumeParity, .cancelParity]
+    ])
     let actionsByVersion: [String: Set<ArrayManagementAction>]
 
     func supports(_ action: ArrayManagementAction, version: String?) -> Bool {
@@ -321,6 +339,7 @@ struct ArrayActionFingerprint: Equatable, Sendable {
     let mode: ArrayOperatingMode
     let work: ArrayDiskWork
     var configuration: ArrayConfigurationEvidence?
+    var singleParityColor: String?
     var members: [ArrayMember]?
     var normalStartPath: ArrayManagementEvidence.NormalStartPath?
     var parity: ArrayParityEvidence?

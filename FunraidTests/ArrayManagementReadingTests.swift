@@ -19,7 +19,12 @@ final class ArrayManagementReadingTests: XCTestCase {
         }
     }
 
-    func testNoEffectiveReleaseSupportWithoutExplicitCapability() throws {
+    func testReleaseCapabilitiesAreLimitedToVerifiedParityActionsOn741() throws {
+        for action in ArrayManagementAction.allCases {
+            XCTAssertEqual(ArrayManagementCapabilities.release.supports(action, version: "7.4.1"), !action.isArrayTransition)
+            XCTAssertFalse(ArrayManagementCapabilities.release.supports(action, version: "7.4.0"))
+            XCTAssertFalse(ArrayManagementCapabilities.release.supports(action, version: "7.4.2"))
+        }
         let evidence = try XCTUnwrap(ArrayManagementFixture.read().array.management)
         XCTAssertEqual(evidence.eligibility(.stopArray, version: "7.4.1", at: .now, capabilities: .release), .failure(.unsupported))
         XCTAssertEqual(evidence.eligibility(.stopArray, version: "7.4.2", at: .now, capabilities: ArrayManagementFixture.capabilities),
@@ -76,6 +81,92 @@ final class ArrayManagementReadingTests: XCTestCase {
         XCTAssertNoThrow(try healthy.eligibility(.startParity, version: "7.4.1", at: .now, capabilities: identity).get())
     }
 
+    func testSingleParityCountersPermitOnlyParityStartWithCompleteEvidence() throws {
+        let evidence = try XCTUnwrap(ArrayManagementFixture.read(
+            vars: ArrayManagementFixture.singleParityCounters.merging([
+                "sbSynced": 1_797_223_033, "sbSynced2": 1_797_223_036, "sbSyncExit": "-4", "mdResyncSize": 16_777_184
+            ]) { _, value in value },
+            array: ["parityCheckStatus": ["status": "CANCELLED", "date": "2026-12-14T04:37:13.000Z"]]
+        ).array.management)
+        let fingerprint = try evidence.eligibility(
+            .startParity, version: "7.4.1", at: Date(timeIntervalSince1970: 1_797_223_037), capabilities: .release
+        ).get()
+        XCTAssertFalse(evidence.configuration.healthy)
+        XCTAssertEqual(fingerprint.configuration?.disabled, 1)
+        XCTAssertEqual(fingerprint.configuration?.invalid, 1)
+        XCTAssertEqual(fingerprint.singleParityColor, "green-on")
+
+        let stopped = try XCTUnwrap(ArrayManagementFixture.read(
+            vars: ArrayManagementFixture.singleParityCounters.merging(["mdState": "STOPPED", "fsState": "Stopped"]) { _, value in value },
+            array: ["state": "STOPPED"]
+        ).array.management)
+        var ordinaryStart = stopped
+        ordinaryStart.normalStartPath = .init(expectedPoolsPresent: true, unlockNotRequired: true, ordinaryStartSelected: true)
+        XCTAssertEqual(ordinaryStart.eligibility(.startArray, version: "7.4.1", at: .now,
+                                                 capabilities: ArrayManagementFixture.capabilities), .failure(.configuration))
+    }
+
+    func testSingleParityCountersRejectUnconfirmedConfiguration() throws {
+        let parity = ["idx": 0, "status": "DISK_OK", "memberID": "fixture-parity"] as [String: Any]
+        let parity2 = ["idx": 29, "status": "DISK_OK", "memberID": "fixture-parity-2"] as [String: Any]
+        let data = ["idx": 1, "status": "DISK_OK", "memberID": "fixture-data"] as [String: Any]
+        for (vars, array): ([String: Any], [String: Any]) in [
+            (["mdColor": NSNull()], [:]),
+            (["mdColor": false], [:]),
+            (["mdColor": "yellow-on"], [:]),
+            (["mdColor": "GREEN-ON"], [:]),
+            (["mdNumMissing": 1], [:]),
+            (["mdNumNew": 1], [:]),
+            (["mdNumErased": 1], [:]),
+            (["mdNumDisabled": 0], [:]),
+            (["mdNumInvalid": 0], [:]),
+            (["mdNumInvalid": 2], [:]),
+            (["mdNumInvalid": NSNull()], [:]),
+            (["configValid": false], [:]),
+            (["configError": "INVALID"], [:]),
+            (["startMode": "Maintenance"], [:]),
+            (["mdResyncAction": "check"], [:]),
+            (["mdResyncAction": "check Q"], [:]),
+            (["mdResyncAction": "check PQ"], [:]),
+            (["mdNumDisks": 1], [:]),
+            (["mdNumDisks": 3], [:]),
+            (["mdNumDisks": 1], ["disks": []]),
+            (["mdNumDisks": 3], ["parities": [parity, parity2]]),
+            ([:], ["parities": [parity2]]),
+            ([:], ["parities": NSNull()]),
+            ([:], ["parities": [["idx": 0, "status": "DISK_OK"]]]),
+            ([:], ["disks": [["idx": 1, "memberID": "fixture-data"]]]),
+            ([:], ["disks": [["idx": 1, "status": "DISK_OK", "memberID": "fixture-parity"]]]),
+            (["mdNumDisks": 3], ["disks": [data, ["idx": 1, "status": "DISK_OK", "memberID": "other-data"]]]),
+            (["sbSyncExit": "1"], [:])
+        ] {
+            let evidence = try XCTUnwrap(ArrayManagementFixture.read(
+                vars: ArrayManagementFixture.singleParityCounters.merging(vars) { _, value in value },
+                array: array
+            ).array.management)
+            XCTAssertThrowsError(try evidence.eligibility(.startParity, version: "7.4.1", at: .now,
+                                                           capabilities: ArrayManagementFixture.capabilities).get(),
+                                 "\(vars) \(array)")
+        }
+        for status in ["DISK_DSBL", "DISK_INVALID", "DISK_NP_MISSING", "DISK_WRONG", "DISK_NP_DSBL"] {
+            for field in ["disks", "parities"] {
+                let member = (field == "disks" ? data : parity).merging(["status": status]) { _, value in value }
+                let evidence = try XCTUnwrap(ArrayManagementFixture.read(
+                    vars: ArrayManagementFixture.singleParityCounters, array: [field: [member]]
+                ).array.management)
+                XCTAssertEqual(evidence.eligibility(.startParity, version: "7.4.1", at: .now,
+                                                     capabilities: ArrayManagementFixture.capabilities), .failure(.configuration))
+            }
+        }
+
+        let error = ["path": ["vars", "mdColor"], "extensions": ["code": "FORBIDDEN"]] as [String: Any]
+        let evidence = try XCTUnwrap(ArrayManagementFixture.read(
+            vars: ArrayManagementFixture.singleParityCounters, errors: [error]
+        ).array.management)
+        XCTAssertEqual(evidence.eligibility(.startParity, version: "7.4.1", at: .now,
+                                             capabilities: ArrayManagementFixture.capabilities), .failure(.readGrant([.variables])))
+    }
+
     func testActiveParityRequiresCompleteUniqueDataAndParityLists() throws {
         let start = 1_797_219_516
         let observedAt = Date(timeIntervalSince1970: Double(start + 5))
@@ -130,6 +221,10 @@ final class ArrayManagementReadingTests: XCTestCase {
 }
 
 enum ArrayManagementFixture {
+    static var singleParityCounters: [String: Any] {
+        ["mdColor": "green-on", "mdNumDisabled": 1, "mdNumInvalid": 1]
+    }
+
     static let capabilities = ArrayManagementCapabilities(actionsByVersion: ["7.4.1": Set(ArrayManagementAction.allCases)])
 
     static func read(

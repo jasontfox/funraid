@@ -1203,7 +1203,7 @@ struct UnraidClient: Sendable {
                     started: variable("sbSynced", vars?.sbSynced), ended: variable("sbSynced2", vars?.sbSynced2),
                     exit: variable("sbSyncExit", vars?.sbSyncExit).flatMap { Int64($0) }, correcting: correcting
                 ),
-                configuration: config, members: combined, grants: grants
+                configuration: config, members: combined, arrayColor: variable("mdColor", vars?.mdColor), grants: grants
             )
         }
 
