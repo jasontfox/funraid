@@ -1,6 +1,6 @@
 # Funraid feature iteration plan
 
-Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The current baseline is v0.19.0, with Server Overview, array and parity status, attached drives, Docker inventory and container actions, Shares, Plugins, Virtual Machines, Storage Detail, Parity History, Notifications, Network and Services, Power, System Log, Boot Devices, Server Settings, WebGUI theme controls, and Remote Access. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
+Expand Funraid one management area at a time. Release the smallest useful read-only view for that area, confirm it against Unraid, then start the next area. The v0.20.0 baseline includes Server Overview, Array Management, attached drives, Docker inventory and container actions, Shares, Plugins, Virtual Machines, Storage Detail, Parity History, Notifications, Network and Services, Power, System Log, Boot Devices, Server Settings, WebGUI theme controls, and Remote Access. Use the existing iOS 26 and Unraid 7.4.0 minimums and the saved HTTPS connection. [Shared architecture and UI patterns](architecture.md)
 
 ## Read-only roadmap
 
@@ -36,7 +36,7 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 
 **Docker actions (v0.19.0).** Start, stop, and update eligible containers, verify the new image after an update, and open the reported Web UI in a browser. Live writes were verified on Unraid 7.4.1. [Docker actions design and verification](designs/funraid-docker-actions.md#release-verification-results)
 
-**Array Management (planned v0.20.0, build 22).** Review array mode and disk work from **Dashboard → Storage → Array Management**. Array Start and Stop and Parity Check Start, Pause, Resume and Cancel are individually gated on the verified server contract and postconditions. Use WebGUI Array Operation for actions unavailable in Funraid. At release, record the enabled subset, supported versions and deferred cases here. [Array Management design](designs/funraid-array-management.md) · [Implementation and release plan](designs/funraid-array-management-implementation-plan.md)
+**Array Management (v0.20.0, build 22).** Review array mode and disk work from **Dashboard → Storage → Array Management**. On eligible Unraid 7.4.1 arrays, stop an idle array in Normal mode or start, pause, resume a non-correcting check, or cancel a parity check. Confirm each action individually. Corrections default to off when starting a check. Array Start, correcting Resume, and writes on Unraid 7.4.0 are deferred. Use **Array Operation** in the Unraid WebGUI when a control is unavailable. [Array Management design](designs/funraid-array-management.md) · [Implementation and verification](designs/funraid-array-management-implementation-plan.md#v0200-release-scope)
 
 ## Iteration loop
 
