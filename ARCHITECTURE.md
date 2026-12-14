@@ -40,6 +40,8 @@ Open pull requests for merges into `develop` and `main`. Cut a release branch wh
 
 Merge a release or hotfix into `main` with a merge commit. Put an annotated version tag such as `v0.1.0` on that commit and publish the GitHub source release from the tag. Merge `main` back into `develop` to carry forward release fixes. If a hotfix lands while a release branch is open, merge `main` into that branch too.
 
+After merging into a release branch, `develop`, or `main`, verify that the destination contains the completed work before deleting its feature or temporary branch locally and remotely. If the merge was partial or squashed, delete the branch only after verifying that all its changes are present. Preserve pending commits and worktree changes, and keep `main`, `develop`, `release/<version>` branches, and tags.
+
 ## Future GitHub Actions
 
 - Build and test the shared Xcode scheme on macOS for pull requests targeting `develop`, `release/*`, and `main`.
