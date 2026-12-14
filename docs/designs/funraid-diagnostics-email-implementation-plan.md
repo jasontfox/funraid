@@ -149,7 +149,7 @@ Use XCTest and `@testable import Funraid`. Put actor-isolated tests under `@Main
 
 ### Xcode verification evidence
 
-Direct SSH to `macbook` used Xcode 27.2 (27B52) at `/Applications/Xcode.app/Contents/Developer`. Both full suites and the generic Release build used the archived source at `1ec5f36e64579f244d916756558c3f12237e3238`. The extracted source, original archive (`source.tar`), logs, isolated build products and result bundles are retained in the private Mac directory `/tmp/funraid-diagnostics.5yxjs5/1ec5f36`.
+Direct SSH to `macbook` used Xcode 27.2 (27B52) at `/Applications/Xcode.app/Contents/Developer`. Both full suites and the generic Release build used the archived source at `1d1b54d3070bb5b6764afa2a656ea06e632144e3`. The extracted source, original archive (`source.tar`), logs, isolated build products and result bundles are retained in the private Mac directory `/tmp/funraid-diagnostics.5yxjs5/1d1b54d`.
 
 | Check | Destination | Outcome | Artifacts in the verification directory |
 | --- | --- | --- | --- |
@@ -157,6 +157,6 @@ Direct SSH to `macbook` used Xcode 27.2 (27B52) at `/Applications/Xcode.app/Cont
 | Full XCTest suite | iPhone 17, iOS 27.2 (24B8117), `B317DBC0-3E44-431D-A1CA-B2667D628019` | Exit 0, 200 tests, zero failures | `ios-27.2.xcresult`, `ios-27.2.log` |
 | Unsigned Release build | Generic iOS device, `CODE_SIGNING_ALLOWED=NO` | Exit 0, build succeeded | `unsigned-release.log`, `derived-unsigned-release/Build/Products/Release-iphoneos/Funraid.app` |
 
-The focused run at `c37a84d` exited 0 on iOS 27.2 with five report, three review and eight state tests passing. Its result bundle is `/tmp/funraid-diagnostics.5yxjs5/state-check.xcresult`. Both full runs also passed all three diagnostics suites. Xcode reported test-only warnings on three mutable fixture values captured by the main-actor test seams. The Xcode runs used direct SSH throughout and created no temporary Rex surfaces.
+The focused run at `c37a84d` exited 0 on iOS 27.2 with five report, three review and eight state tests passing. Its result bundle is `/tmp/funraid-diagnostics.5yxjs5/state-check.xcresult`. Both full runs also passed all three diagnostics suites. The final runs emitted no warnings from the diagnostics state tests. The Xcode runs used direct SSH throughout and created no temporary Rex surfaces.
 
 [Prior simulator and SSH evidence](funraid-array-management-implementation-plan.md) · [App verification conventions](../architecture.md#verification)
