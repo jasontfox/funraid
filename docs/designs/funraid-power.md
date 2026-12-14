@@ -72,7 +72,7 @@ Support iOS 26 and Unraid 7.4.0 using tagged API v4.37.11. Reuse request timeout
 1. Register and build the operation and response model. Assert the saved HTTPS endpoint, key and exact selection. Assert missing and placeholder-only lists fail, a clean empty list succeeds, invalid numeric fields preserve siblings and an indexed field error suppresses only the affected value. Verify placeholder detection uses both ID and name. Check stable order, duplicate IDs, documented status flags, whitespace, two flags, unknown-only input and all four battery-suppression flags. Confirm only 100% and 3,600 seconds receive the fallback note and a real zero stays visible.
 2. Build the dashboard link and read screen. Test CONFIG:READ_ANY denial from HTTP and GraphQL, unrelated GraphQL errors, and key rejection taking precedence over denial. Confirm a refresh failure after success preserves the snapshot and fetch time, shared loading coalesces requests, and profile reset invalidates a late response.
 3. Run the shared Funraid Xcode scheme on iOS 26.5 and 27.2 via SSH. Compare the simulator name, status, charge and runtime against GraphQL on Unraid 7.4.1. Check large text and accessibility labels. Verify signed 0.11.0 build 11.
-4. Follow the [GitFlow sequence](../../README.md#branches), publish the tested tree as GitHub source release `v0.11.0`, and verify the develop sync.
+4. Follow the [GitFlow sequence](../../ARCHITECTURE.md#branches), publish the tested tree as GitHub source release `v0.11.0`, and verify the develop sync.
 
 [Consolidated EGM review](reviews/funraid-power/consolidated_review_report.md)
 

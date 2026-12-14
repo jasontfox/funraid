@@ -47,7 +47,7 @@ query FunraidParityHistory { parityHistory { date status duration errors } }
 
 Match GraphQL field errors against the response row before sorting. A denial with no path or at the root `parityHistory` field with `FORBIDDEN` or `UNAUTHORIZED`, or HTTP 403, shows **Array read permission required**. HTTP 401 or GraphQL `UNAUTHENTICATED` shows **Unraid rejected the saved API key**. Classify HTTP 401 and 403 from their status. For HTTP 200 or 400 GraphQL envelopes, a rejected-key error takes priority over a permission error. Both offer **Connection Settings**.
 
-Create a replacement key in **Settings → Management Access → API Keys** with Array read access (`ARRAY:READ_ANY`) and the read permissions needed for the app features the administrator already uses. The grant guidance for those screens is in the README. [Connection requirements](../../README.md#run-on-an-iphone)
+Create a replacement key in **Settings → Management Access → API Keys** with Array read access (`ARRAY:READ_ANY`) and the read permissions needed for the app features the administrator already uses. See [API permissions by feature](../../ARCHITECTURE.md#api-permissions). [Connection requirements](../../README.md#run-on-an-iphone)
 
 Use a Catppuccin Mocha list. Each row has the date and result above the labeled **Duration** and **Reported errors** values. Use warning color for a positive error count or a failed result. Preserve the count and status as visible text. Keep the text accessible at larger Dynamic Type. The shared detail loader retains the last good list after a failure, and it clears when a profile is replaced or removed. [Architecture](../architecture.md)
 
