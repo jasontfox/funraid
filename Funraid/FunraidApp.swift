@@ -238,10 +238,11 @@ final class FunraidState {
     }
 
     @discardableResult
-    func beginArrayAction(_ confirmation: ArrayActionConfirmation) -> Task<Void, Never>? {
+    func beginArrayAction(_ confirmation: ArrayActionConfirmation, correct: Bool = false) -> Task<Void, Never>? {
         guard pendingArrayConfirmation == confirmation.id else { return nil }
         pendingArrayConfirmation = nil
-        guard let profile, generation == confirmation.generation, profile.origin == confirmation.origin,
+        guard !correct || confirmation.action == .startParity,
+              let profile, generation == confirmation.generation, profile.origin == confirmation.origin,
               reading?.name == confirmation.serverName, reading?.version == confirmation.serverVersion,
               arrayEligibility(confirmation.action) == .success(confirmation.fingerprint),
               (0..<10).contains(arrayDependencies.monotonicNow() - confirmation.observedAt) else { return nil }
@@ -258,7 +259,7 @@ final class FunraidState {
                     self.arrayHasDispatched = false
                 }
             }
-            await self.runArrayAction(confirmation, for: profile, writer: writer)
+            await self.runArrayAction(confirmation, for: profile, writer: writer, correct: correct)
             if self.generation == confirmation.generation, self.arrayWriter == writer,
                self.arrayActivity?.phase.isPending == true {
                 self.arrayObservedAt = nil
@@ -324,7 +325,7 @@ final class FunraidState {
     }
 
     private func runArrayAction(
-        _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID
+        _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID, correct: Bool
     ) async {
         let action = confirmation.action
         let requestedGeneration = confirmation.generation
@@ -366,14 +367,15 @@ final class FunraidState {
         arrayObservedAt = nil
         arrayHasDispatched = true
         arrayActivity = .init(action: action, phase: .submitting)
-        let delivery = await arrayDependencies.write(action, profile)
+        let delivery = await arrayDependencies.write(action, profile, correct)
         guard inScope() else { return }
         switch delivery {
         case .rejectedKey, .writePermission:
             arrayActivity = .init(action: action, phase: delivery == .rejectedKey ? .rejectedKey : .writePermission)
         case .acknowledged, .ambiguous:
             arrayActivity = .init(action: action, phase: .checking)
-            await verifyArray(confirmation, for: profile, writer: writer, dispatchedAt: dispatchedAt, delivery: delivery)
+            await verifyArray(confirmation, for: profile, writer: writer, dispatchedAt: dispatchedAt,
+                              delivery: delivery, correct: correct)
         }
     }
 
@@ -410,12 +412,12 @@ final class FunraidState {
 
     private func verifyArray(
         _ confirmation: ArrayActionConfirmation, for profile: ServerProfile, writer: UUID,
-        dispatchedAt: Date, delivery: ArraySubmission
+        dispatchedAt: Date, delivery: ArraySubmission, correct: Bool
     ) async {
         let action = confirmation.action
         let requestedGeneration = confirmation.generation
         let end = ArrayOperationDeadline(seconds: action.verificationBudget)
-        var readback = ArrayReadback(confirmation: confirmation, dispatchedAt: dispatchedAt,
+        var readback = ArrayReadback(confirmation: confirmation, dispatchedAt: dispatchedAt, correct: correct,
                                      lastVerificationTime: arrayDependencies.wallNow().addingTimeInterval(action.verificationBudget))
         var lastObserved: String?
         var reason: ArrayUnconfirmedReason = .budgetExhausted

@@ -196,6 +196,16 @@ struct ArrayManagementEvidence: Equatable, Sendable {
         let ordinaryStartSelected: Bool
     }
 
+    struct ResyncProgress: Equatable, Sendable {
+        let position: Int64
+        let size: Int64
+    }
+
+    var resyncProgress: ResyncProgress? {
+        guard let size, let position, position > 0, position <= size else { return nil }
+        return ResyncProgress(position: position, size: size)
+    }
+
     var parityProgress: Double? {
         guard case .active(.parity, _) = work, let size, size > 0,
               let position, (0...size).contains(position) else { return nil }
@@ -271,7 +281,13 @@ struct ArrayManagementEvidence: Equatable, Sendable {
                   let run = activeRun(observedAt: observedAt) else {
                 return .failure(grants.isEmpty ? .parityEvidence : .readGrant(grants))
             }
-            if action == .resumeParity, parity.correcting != false { return .failure(.correctionMode) }
+            if action == .resumeParity {
+                guard parity.correcting == false else { return .failure(.correctionMode) }
+                guard let resyncProgress else {
+                    return .failure(grants.isEmpty ? .parityEvidence : .readGrant(grants))
+                }
+                fingerprint.resumeProgress = resyncProgress
+            }
             if action == .pauseParity, parity.correcting == nil {
                 return .failure(grants.isEmpty ? .parityEvidence : .readGrant(grants))
             }
@@ -309,6 +325,7 @@ struct ArrayActionFingerprint: Equatable, Sendable {
     var normalStartPath: ArrayManagementEvidence.NormalStartPath?
     var parity: ArrayParityEvidence?
     var run: ParityRunIdentity?
+    var resumeProgress: ArrayManagementEvidence.ResyncProgress?
 }
 
 enum ArrayUnavailableReason: Error, Equatable, Sendable {

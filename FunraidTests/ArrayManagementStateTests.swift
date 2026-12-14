@@ -208,15 +208,113 @@ final class ArrayManagementStateTests: XCTestCase {
         XCTAssertEqual(counts.writes, [.pauseParity])
     }
 
-    func testResumeStillRequiresSameStartAndEndMarkers() async throws {
+    func testResumeAcceptsSameStartAndEndMarkersWithRetainedProgress() async throws {
         let paused = try parityReading(status: "PAUSED", marker: epoch - 30, position: "2")
         let resumed = try parityReading(status: "RUNNING", marker: epoch - 30, position: "3")
-        let fixture = StateFixture([paused, paused, resumed].map { .success($0) })
+        let conflicting = try parityReading(status: "RUNNING", marker: epoch - 30, position: "3", exit: "-4")
+        let fixture = StateFixture([paused, paused, conflicting, resumed].map { .success($0) })
         let state = makeState(fixture, reading: paused)
         try await approve(.resumeParity, state)
         XCTAssertEqual(state.arrayActivity?.phase, .verified(.transitioned, ambiguousDelivery: false))
         let counts = await fixture.counts()
+        XCTAssertEqual(counts.reads, 4)
         XCTAssertEqual(counts.writes, [.resumeParity])
+    }
+
+    func testResumeAcceptsNewDispatchMarkerOnAuthoritativeRefreshAfterAmbiguousDelivery() async throws {
+        let paused = try parityReading(status: "PAUSED", marker: epoch - 30, position: "200", exit: "-4", ended: epoch - 2)
+        let reset = try parityReading(status: "RUNNING", marker: epoch + 1, position: "1")
+        let resumed = try parityReading(status: "RUNNING", marker: epoch + 1, position: "203")
+        let fixture = StateFixture(
+            ([paused, paused] + Array(repeating: reset, count: 8) + [resumed]).map { .success($0) },
+            submission: .ambiguous
+        )
+        let state = makeState(fixture, reading: paused)
+        try await approve(.resumeParity, state)
+        XCTAssertEqual(state.arrayActivity?.phase,
+                       .unconfirmed(.budgetExhausted, lastObserved: "Normal · Parity check · Running"))
+        XCTAssertEqual(state.reading?.array.management?.work, .active(.parity([.p]), .running))
+
+        await state.refresh()
+        XCTAssertEqual(state.arrayActivity?.phase, .verified(.transitioned, ambiguousDelivery: true))
+        let counts = await fixture.counts()
+        XCTAssertEqual(counts.writes, [.resumeParity])
+    }
+
+    func testResumeRequiresExactPausedEvidenceInPreflight() async throws {
+        let paused = try parityReading(status: "PAUSED", marker: epoch - 30, position: "200", exit: "-4", ended: epoch - 2)
+        let changed = try parityReading(status: "PAUSED", marker: epoch - 30, position: "201", exit: "-4", ended: epoch - 2)
+        let fixture = StateFixture([.success(changed)])
+        let state = makeState(fixture, reading: paused)
+        try await approve(.resumeParity, state)
+        XCTAssertEqual(state.arrayActivity?.phase, .evidenceChanged)
+        let counts = await fixture.counts()
+        XCTAssertTrue(counts.writes.isEmpty)
+    }
+
+    func testResumeRejectsResetReplacementMissingCorrectionAndLateEvidence() throws {
+        let paused = try parityReading(status: "PAUSED", marker: epoch - 30, position: "200", exit: "-4", ended: epoch - 2)
+        let state = makeState(StateFixture([]), reading: paused)
+        let confirmation = try XCTUnwrap(state.arrayConfirmation(for: .resumeParity))
+        let dispatch = Date(timeIntervalSince1970: Double(epoch))
+        let deadline = dispatch.addingTimeInterval(25)
+        let observed = dispatch.addingTimeInterval(5)
+        var readback = ArrayReadback(confirmation: confirmation, dispatchedAt: dispatch, correct: false,
+                                     lastVerificationTime: deadline)
+        let rejected = [
+            try parityReading(status: "RUNNING", marker: epoch, position: "199"),
+            try parityReading(status: "RUNNING", marker: epoch - 1, position: "200"),
+            try parityReading(status: "RUNNING", marker: epoch + 6, position: "200"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", ended: epoch - 2),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", exit: "-4"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", exit: "1"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", exit: ""),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", statusDate: epoch - 30),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", operation: "check Q"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", correction: "1"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", correction: ""),
+            try parityReading(status: "RUNNING", marker: epoch, position: "unknown"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "16777185"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", size: 500),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", memberID: "replacement"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", name: "Other server"),
+            try parityReading(status: "RUNNING", marker: epoch, position: "200", version: "7.4.2"),
+        ]
+        for (index, reading) in rejected.enumerated() {
+            XCTAssertNil(readback.observe(reading, at: observed), "Expected rejection of sample \(index)")
+        }
+        let resumed = try parityReading(status: "RUNNING", marker: epoch, position: "200")
+        XCTAssertNil(readback.observe(resumed, at: deadline.addingTimeInterval(1)))
+        XCTAssertEqual(readback.observe(resumed, at: observed), .transitioned)
+    }
+
+    func testParityStartUsesOneExplicitCorrectionChoiceAndDefaultsOffOnReopen() async throws {
+        let idle = try ArrayManagementFixture.read()
+        for (selected, reported, delivery, expected) in [
+            (nil as Bool?, "0", ArraySubmission.acknowledged, ArrayActionActivity.Phase.verified(.transitioned, ambiguousDelivery: false)),
+            (true, "1", .ambiguous, .verified(.transitioned, ambiguousDelivery: true)),
+            (true, "0", .acknowledged, .unconfirmed(.budgetExhausted, lastObserved: "Normal · Parity check · Running")),
+            (true, "", .acknowledged, .unconfirmed(.budgetExhausted, lastObserved: "Normal · Parity check · Running")),
+            (true, "1", .writePermission, .writePermission)
+        ] {
+            let running = try parityReading(status: "RUNNING", marker: epoch, correction: reported)
+            let fixture = StateFixture([.success(idle), .success(running)], submission: delivery)
+            let state = makeState(fixture, reading: idle)
+            let dismissed = try XCTUnwrap(state.arrayConfirmation(for: .startParity))
+            state.dismissArrayConfirmation(dismissed)
+            XCTAssertNil(state.beginArrayAction(dismissed, correct: true))
+            let confirmation = try XCTUnwrap(state.arrayConfirmation(for: .startParity))
+            let task = try XCTUnwrap(selected.map { state.beginArrayAction(confirmation, correct: $0) }
+                                       ?? state.beginArrayAction(confirmation))
+            XCTAssertNil(state.beginArrayAction(confirmation, correct: selected != true))
+            await task.value
+            XCTAssertEqual(state.arrayActivity?.phase, expected)
+            let counts = await fixture.counts()
+            XCTAssertEqual(counts.writes, [.startParity])
+            let choices = await fixture.choices()
+            XCTAssertEqual(choices, [selected ?? false])
+            if delivery == .writePermission { XCTAssertEqual(counts.reads, 1) }
+        }
     }
 
     func testSlowPreflightResponseCannotSupplyIndependentActiveRunSample() async throws {
@@ -350,7 +448,8 @@ final class ArrayManagementStateTests: XCTestCase {
         let confirmation = try XCTUnwrap(state.arrayConfirmation(for: .cancelParity))
         let dispatch = Date(timeIntervalSince1970: Double(epoch))
         let deadline = dispatch.addingTimeInterval(20)
-        var readback = ArrayReadback(confirmation: confirmation, dispatchedAt: dispatch, lastVerificationTime: deadline)
+        var readback = ArrayReadback(confirmation: confirmation, dispatchedAt: dispatch, correct: false,
+                                     lastVerificationTime: deadline)
         XCTAssertNil(readback.observe(cancelled, at: deadline.addingTimeInterval(1)))
         XCTAssertEqual(readback.observe(cancelled, at: deadline), .parityCancelled)
     }
@@ -362,7 +461,7 @@ final class ArrayManagementStateTests: XCTestCase {
         let clock = clock ?? TestClock(epoch: epoch)
         var dependencies = ArrayManagementDependencies(
             read: { _, _, _ in try await fixture.read() },
-            write: { action, _ in await fixture.write(action) }
+            write: { action, _, correct in await fixture.write(action, correct: correct) }
         )
         dependencies.capabilities = capabilities
         dependencies.monotonicNow = { clock.now }
@@ -386,15 +485,20 @@ final class ArrayManagementStateTests: XCTestCase {
 
     private func parityReading(
         status: String, marker: Int, position: String = "1", exit: String = "0", ended: Int = 0,
-        statusDate: Int? = nil, operation: String = "check P", correction: String = "0"
+        statusDate: Int? = nil, operation: String = "check P", correction: String = "0",
+        size: Int = 16_777_184, memberID: String = "fixture-parity", name: String = "Fixture Tower", version: String = "7.4.1"
     ) throws -> DashboardReading {
         let date = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(statusDate ?? marker)))
         let active = status == "RUNNING" || status == "PAUSED"
         return try ArrayManagementFixture.read(vars: [
             "mdResync": status == "RUNNING" ? 16_777_184 : 0, "mdResyncDt": status == "RUNNING" ? "2" : "0",
-            "mdResyncPos": active ? position : "0", "mdResyncSize": 16_777_184, "mdResyncAction": operation,
-            "mdResyncCorr": correction, "sbSynced": marker, "sbSynced2": ended, "sbSyncExit": exit
-        ], array: ["parityCheckStatus": ["status": status, "date": date]])
+            "mdResyncPos": active ? position : "0", "mdResyncSize": size, "mdResyncAction": operation,
+            "mdResyncCorr": correction, "sbSynced": marker, "sbSynced2": ended, "sbSyncExit": exit,
+            "name": name, "version": version
+        ], array: [
+            "parityCheckStatus": ["status": status, "date": date],
+            "parities": [["idx": 0, "status": "DISK_OK", "memberID": memberID]]
+        ])
     }
 }
 
@@ -402,6 +506,7 @@ private actor StateFixture {
     private var snapshots: [Result<DashboardReading, UnraidError>]
     private var reads = 0
     private var writes: [ArrayManagementAction] = []
+    private var writeChoices: [Bool] = []
     private let submission: ArraySubmission
     private let holdRead: Bool
     private let holdWrite: Bool
@@ -426,8 +531,9 @@ private actor StateFixture {
         return try snapshot.get()
     }
 
-    func write(_ action: ArrayManagementAction) async -> ArraySubmission {
+    func write(_ action: ArrayManagementAction, correct: Bool) async -> ArraySubmission {
         writes.append(action)
+        writeChoices.append(correct)
         if holdWrite {
             await withCheckedContinuation { heldWrite = $0 }
         }
@@ -435,6 +541,7 @@ private actor StateFixture {
     }
 
     func counts() -> (reads: Int, writes: [ArrayManagementAction]) { (reads, writes) }
+    func choices() -> [Bool] { writeChoices }
     func releaseWrite() { heldWrite?.resume(); heldWrite = nil }
     func releaseRead() { heldRead?.resume(); heldRead = nil }
 

@@ -36,14 +36,14 @@ enum ArraySubmission: Equatable, Sendable {
 }
 
 extension ArrayManagementAction {
-    var mutation: String {
+    func mutation(correct: Bool) -> String {
         switch self {
         case .startArray:
             "mutation FunraidArrayStart { array { setState(input: {desiredState: START}) { state } } }"
         case .stopArray:
             "mutation FunraidArrayStop { array { setState(input: {desiredState: STOP}) { state } } }"
         case .startParity:
-            "mutation FunraidParityStart { parityCheck { start(correct: false) } }"
+            "mutation FunraidParityStart { parityCheck { start(correct: \(correct)) } }"
         case .pauseParity:
             "mutation FunraidParityPause { parityCheck { pause } }"
         case .resumeParity:
@@ -77,11 +77,13 @@ extension ArrayManagementAction {
 }
 
 extension UnraidClient {
-    func performArrayAction(_ action: ArrayManagementAction, for profile: ServerProfile) async -> ArraySubmission {
+    func performArrayAction(
+        _ action: ArrayManagementAction, for profile: ServerProfile, correct: Bool = false
+    ) async -> ArraySubmission {
         let deadline = ArrayOperationDeadline(seconds: action.isArrayTransition ? 30 : 10)
         do {
             let (response, acceptsData) = try await featureResponse(
-                ArrayMutationResponse.self, for: profile, query: action.mutation,
+                ArrayMutationResponse.self, for: profile, query: action.mutation(correct: correct),
                 permission: ArraySubmissionError.writePermission, unavailable: ArraySubmissionError.ambiguous,
                 arrayAction: action, deadline: deadline
             )
@@ -212,7 +214,8 @@ enum ArrayUnconfirmedReason: Equatable, Sendable {
 struct ArrayReadback {
     let confirmation: ArrayActionConfirmation
     let dispatchedAt: Date
-    var lastVerificationTime: Date = .distantFuture
+    let correct: Bool
+    let lastVerificationTime: Date
     private(set) var consecutiveTransitions = 0
 
     mutating func observe(_ reading: DashboardReading?, at observedAt: Date) -> ArrayVerifiedResult? {
@@ -246,13 +249,22 @@ struct ArrayReadback {
                   withinDispatchWindow(end, at: observedAt) else { return nil }
             return .transitioned
         case .resumeParity:
-            guard case .active(.parity, .running) = evidence.work, sameActiveRun,
-                  evidence.parity.ended == prior.ended, evidence.parity.correcting == false else { return nil }
+            guard observedAt >= dispatchedAt, observedAt <= lastVerificationTime,
+                  let run = baseline.run, let active, active.slots == run.slots,
+                  case .active(.parity, .running) = evidence.work, evidence.parity.exit == 0,
+                  let pausedProgress = baseline.resumeProgress, let progress = evidence.resyncProgress,
+                  progress.size == pausedProgress.size, progress.position >= pausedProgress.position,
+                  let correcting = prior.correcting, evidence.parity.correcting == correcting else { return nil }
+            if sameActiveRun && evidence.parity.ended == prior.ended { return .transitioned }
+            // Unraid can record Resume as a new start while retaining the saved position.
+            guard prior.hasPauseMarker, let priorEnd = prior.ended,
+                  active.started > priorEnd, evidence.parity.ended == 0,
+                  withinDispatchWindow(active.started, at: observedAt) else { return nil }
             return .transitioned
         case .startParity:
             guard case let .idle(.parity(slots)) = baseline.work,
                   let start = evidence.parity.started, let previous = prior.started, start > previous,
-                  withinDispatchWindow(start, at: observedAt), evidence.parity.correcting == false else { return nil }
+                  withinDispatchWindow(start, at: observedAt), evidence.parity.correcting == correct else { return nil }
             if active == ParityRunIdentity(started: start, slots: slots),
                case .active(.parity, .running) = evidence.work { return .transitioned }
             guard evidence.supportsSlots(slots), case .idle(.parity(slots)) = evidence.work,
@@ -304,7 +316,7 @@ struct ArrayReadback {
 
 struct ArrayManagementDependencies: Sendable {
     let read: @Sendable (ServerProfile, ArrayOperationDeadline, Bool) async throws -> DashboardReading
-    let write: @Sendable (ArrayManagementAction, ServerProfile) async -> ArraySubmission
+    let write: @Sendable (ArrayManagementAction, ServerProfile, Bool) async -> ArraySubmission
     let history: @Sendable (ServerProfile, ArrayOperationDeadline) async throws -> ParityHistoryReading
     var capabilities = ArrayManagementCapabilities.release
     var monotonicNow: @Sendable () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
@@ -313,13 +325,13 @@ struct ArrayManagementDependencies: Sendable {
 
     init(client: UnraidClient) {
         read = { try await client.dashboard(for: $0, deadline: $1, allowsFallback: $2) }
-        write = { await client.performArrayAction($0, for: $1) }
+        write = { await client.performArrayAction($0, for: $1, correct: $2) }
         history = { try await client.parityHistory(for: $0, deadline: $1) }
     }
 
     init(
         read: @escaping @Sendable (ServerProfile, ArrayOperationDeadline, Bool) async throws -> DashboardReading,
-        write: @escaping @Sendable (ArrayManagementAction, ServerProfile) async -> ArraySubmission,
+        write: @escaping @Sendable (ArrayManagementAction, ServerProfile, Bool) async -> ArraySubmission,
         history: @escaping @Sendable (ServerProfile, ArrayOperationDeadline) async throws -> ParityHistoryReading = { _, _ in
             throw ParityHistoryError.unavailable
         }

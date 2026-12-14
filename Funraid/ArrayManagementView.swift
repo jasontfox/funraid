@@ -4,6 +4,7 @@ struct ArrayManagementView: View {
     let state: FunraidState
     @Environment(\.scenePhase) private var scenePhase
     @State private var confirmation: ArrayActionConfirmation?
+    @State private var writeParityCorrections = false
     @State private var editingConnection = false
     @State private var expired = false
 
@@ -146,6 +147,7 @@ struct ArrayManagementView: View {
         let reason = blockedReason(action)
         return VStack(alignment: .leading, spacing: 4) {
             Button(role: action.buttonRole) {
+                writeParityCorrections = false
                 confirmation = state.arrayConfirmation(for: action)
             } label: {
                 Text(action.rawValue)
@@ -176,11 +178,20 @@ struct ArrayManagementView: View {
                 Section {
                     LabeledValueRow("Saved server", value: approval.serverName)
                     Text(approval.action.consequence)
+                    if approval.action == .startParity {
+                        Toggle("Write corrections to parity", isOn: $writeParityCorrections)
+                            .accessibilityIdentifier("array-write-parity-corrections")
+                            .accessibilityHint("Writes changes to parity when the check finds mismatches.")
+                        Text(writeParityCorrections
+                             ? "The check writes changes to parity when it finds mismatches."
+                             : "The check reports parity mismatches.")
+                            .foregroundStyle(writeParityCorrections ? Color.mochaWarning : .secondary)
+                    }
                 }
                 .listRowBackground(Color.mochaSurface)
                 Section {
                     Button(approval.action.rawValue, role: approval.action.buttonRole) {
-                        state.beginArrayAction(approval)
+                        state.beginArrayAction(approval, correct: writeParityCorrections)
                         confirmation = nil
                     }
                     .disabled(blockedReason(approval.action) != nil)
@@ -212,7 +223,7 @@ private extension ArrayManagementAction {
         case .stopArray:
             "Array storage and shares go offline. Docker containers and virtual machines may be interrupted."
         case .startParity:
-            "The check reads disks and may affect performance. It reports parity mismatches without correcting them."
+            "The check reads disks and may affect performance."
         case .pauseParity:
             "The current parity check pauses and keeps its position."
         case .resumeParity:
@@ -248,7 +259,7 @@ private extension ArrayActionActivity {
             switch action {
             case .startArray: "The array is running normally."
             case .stopArray: "The array is stopped."
-            case .startParity: "A new non-correcting parity check is running."
+            case .startParity: "A new parity check is running."
             case .pauseParity: "The identified parity check is paused."
             case .resumeParity: "The identified non-correcting parity check resumed."
             case .cancelParity: "The identified parity check was cancelled."

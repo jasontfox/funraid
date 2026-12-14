@@ -37,6 +37,16 @@ final class ArrayManagementClientTests: XCTestCase {
         }
     }
 
+    func testCorrectingParityStartSendsOneExplicitTrue() async {
+        let reply = Data(#"{"data":{"parityCheck":{"start":[]}}}"#.utf8)
+        let client = client(with: [.init(code: 200, body: reply)])
+        let result = await client.performArrayAction(.startParity, for: profile, correct: true)
+        XCTAssertEqual(result, .acknowledged)
+        XCTAssertEqual(ArrayTransportFixture.requests.map(\.query), [
+            "mutation FunraidParityStart { parityCheck { start(correct: true) } }"
+        ])
+    }
+
     func testOnlyExplicitRelevantWriteDenialsRejectWithoutReadback() async {
         let replies: [(Int, String, ArraySubmission)] = [
             (401, "{}", .rejectedKey),
