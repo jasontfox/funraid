@@ -21,6 +21,8 @@ struct FunraidTitle: View {
 }
 
 struct FunraidFooter: View {
+    let showDiagnostics: (() -> Void)?
+
     private static let repository = URL(string: "https://github.com/jasontfox/funraid")!
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
     private let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
@@ -33,6 +35,10 @@ struct FunraidFooter: View {
                     Text("·").accessibilityHidden(true)
                 }
                 repositoryLink.fixedSize(horizontal: true, vertical: false)
+                if let showDiagnostics {
+                    Text("·").accessibilityHidden(true)
+                    diagnosticsButton(action: showDiagnostics).fixedSize(horizontal: true, vertical: false)
+                }
             }
 
             VStack(spacing: 0) {
@@ -40,13 +46,28 @@ struct FunraidFooter: View {
                     versionLabel(version)
                 }
                 repositoryLink
+                if let showDiagnostics {
+                    diagnosticsButton(action: showDiagnostics)
+                }
             }
         }
+        .buttonStyle(.plain)
         .font(.footnote)
         .foregroundStyle(Color.mochaText.opacity(0.75))
         .frame(maxWidth: .infinity)
         .listRowBackground(Color.clear)
         .listRowSeparator(.hidden)
+    }
+
+    private func diagnosticsButton(action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text("Diagnostics")
+                .fontWeight(.semibold)
+                .foregroundStyle(Color.mochaAccent)
+                .padding(.horizontal, 6)
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(.rect)
+        }
     }
 
     private var repositoryLink: some View {

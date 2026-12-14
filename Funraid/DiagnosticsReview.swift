@@ -117,21 +117,15 @@ struct DiagnosticsRoot: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.mochaBase)
                 } else if state.profile == nil {
-                    ConnectionView(state: state)
+                    ConnectionView(state: state, showDiagnostics: showReview)
                 } else {
-                    DashboardView(state: state)
+                    DashboardView(state: state, showDiagnostics: showReview)
                 }
             }
             .navigationTitle("Funraid")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .principal) { FunraidTitle() }
-                if !state.isLoadingProfile {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Diagnostics", action: showReview)
-                            .accessibilityLabel("Diagnostics")
-                    }
-                }
             }
             .toolbarBackground(Color.mochaBase, for: .navigationBar)
         }

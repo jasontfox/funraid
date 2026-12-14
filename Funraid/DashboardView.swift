@@ -2,6 +2,7 @@ import SwiftUI
 
 struct DashboardView: View {
     let state: FunraidState
+    let showDiagnostics: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
 
@@ -144,7 +145,7 @@ struct DashboardView: View {
             .foregroundStyle(Color.mochaText)
             .listRowBackground(Color.mochaSurface)
 
-            FunraidFooter()
+            FunraidFooter(showDiagnostics: showDiagnostics)
         }
         .scrollContentBackground(.hidden)
         .background(Color.mochaBase)
