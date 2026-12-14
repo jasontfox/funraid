@@ -1,21 +1,27 @@
 import SwiftUI
 
 struct FunraidTitle: View {
+    @ScaledMetric(relativeTo: .title) private var scaledWordmarkSize = 29.0
+
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 10) {
             Image(decorative: "FunraidMark")
                 .resizable()
                 .scaledToFit()
-                .frame(width: 32, height: 32)
-                .clipShape(.rect(cornerRadius: 8))
+                .frame(width: 40, height: 40)
+                .clipShape(.rect(cornerRadius: 10))
 
-            Text("Funraid")
-                .font(.headline)
+            let fun = Text(verbatim: "Fun").fontWeight(.heavy).foregroundColor(.mochaAccent)
+            let raid = Text(verbatim: "raid").fontWeight(.semibold).foregroundColor(.mochaText)
+            Text("\(fun)\(raid)")
+                .font(.system(size: min(scaledWordmarkSize, 34)))
+                .tracking(-0.8)
                 .lineLimit(1)
                 .minimumScaleFactor(0.75)
         }
-        .foregroundStyle(Color.mochaText)
-        .accessibilityElement(children: .combine)
+        .fixedSize(horizontal: true, vertical: false)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Funraid")
         .accessibilityAddTraits(.isHeader)
     }
 }

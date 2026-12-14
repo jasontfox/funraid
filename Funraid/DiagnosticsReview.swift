@@ -122,10 +122,10 @@ struct DiagnosticsRoot: View {
                     DashboardView(state: state, showDiagnostics: showReview)
                 }
             }
-            .navigationTitle("Funraid")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) { FunraidTitle() }
+                ToolbarItem(placement: .topBarLeading) { FunraidTitle() }
+                    .sharedBackgroundVisibility(.hidden)
             }
             .toolbarBackground(Color.mochaBase, for: .navigationBar)
         }
