@@ -19,18 +19,15 @@ final class ArrayManagementReadingTests: XCTestCase {
         }
     }
 
-    func testReleaseCapabilitiesAreLimitedToVerifiedParityActionsOn741() throws {
+    func testReleaseCapabilitiesAllowStopAndParityActionsOnlyOn741() throws {
         for action in ArrayManagementAction.allCases {
-            XCTAssertEqual(ArrayManagementCapabilities.release.supports(action, version: "7.4.1"), !action.isArrayTransition)
+            XCTAssertEqual(ArrayManagementCapabilities.release.supports(action, version: "7.4.1"), action != .startArray)
             XCTAssertFalse(ArrayManagementCapabilities.release.supports(action, version: "7.4.0"))
             XCTAssertFalse(ArrayManagementCapabilities.release.supports(action, version: "7.4.2"))
         }
         let evidence = try XCTUnwrap(ArrayManagementFixture.read().array.management)
-        XCTAssertEqual(evidence.eligibility(.stopArray, version: "7.4.1", at: .now, capabilities: .release), .failure(.unsupported))
-        XCTAssertEqual(evidence.eligibility(.stopArray, version: "7.4.2", at: .now, capabilities: ArrayManagementFixture.capabilities),
-                       .failure(.unsupported))
-        XCTAssertNoThrow(try evidence.eligibility(.stopArray, version: "7.4.1", at: .now,
-                                                   capabilities: ArrayManagementFixture.capabilities).get())
+        XCTAssertEqual(evidence.eligibility(.stopArray, version: "7.4.2", at: .now, capabilities: .release), .failure(.unsupported))
+        XCTAssertNoThrow(try evidence.eligibility(.stopArray, version: "7.4.1", at: .now, capabilities: .release).get())
     }
 
     func testWorkClassificationAndProgress() throws {

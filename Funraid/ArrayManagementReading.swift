@@ -325,7 +325,7 @@ struct ArrayManagementCapabilities: Sendable {
     // Exact versions only. A version belongs here once its action-specific field mappings,
     // effective API pairing, and transition have been verified.
     static let release = Self(actionsByVersion: [
-        "7.4.1": [.startParity, .pauseParity, .resumeParity, .cancelParity]
+        "7.4.1": [.stopArray, .startParity, .pauseParity, .resumeParity, .cancelParity]
     ])
     let actionsByVersion: [String: Set<ArrayManagementAction>]
 

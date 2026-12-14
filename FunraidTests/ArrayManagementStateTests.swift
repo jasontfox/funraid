@@ -62,12 +62,22 @@ final class ArrayManagementStateTests: XCTestCase {
     }
 
     func testStopRequiresTwoIndependentStableSamplesAndNeverRetries() async throws {
-        let normal = try ArrayManagementFixture.read()
-        let stopped = try stoppedReading()
-        let transition = try ArrayManagementFixture.read(vars: ["fsState": "Stopping"])
+        let vars = ArrayManagementFixture.singleParityCounters.merging([
+            "sbSynced": 1_797_223_033, "sbSynced2": 1_797_223_036, "sbSyncExit": "-4"
+        ]) { _, value in value }
+        let parityStatus = ["status": "CANCELLED", "date": "2026-12-14T04:37:13.000Z"]
+        let normal = try ArrayManagementFixture.read(vars: vars, array: ["parityCheckStatus": parityStatus])
+        let stopped = try ArrayManagementFixture.read(
+            vars: vars.merging(["mdState": "STOPPED", "fsState": "Stopped"]) { _, value in value },
+            array: ["state": "STOPPED", "parityCheckStatus": parityStatus]
+        )
+        let transition = try ArrayManagementFixture.read(
+            vars: vars.merging(["fsState": "Stopping"]) { _, value in value },
+            array: ["parityCheckStatus": parityStatus]
+        )
         let fixture = StateFixture([normal,stopped,transition,stopped,stopped].map { .success($0) })
         let clock = TestClock(epoch: epoch)
-        let state = makeState(fixture, clock: clock, reading: normal)
+        let state = makeState(fixture, clock: clock, reading: normal, capabilities: .release)
         let confirmation = try XCTUnwrap(state.arrayConfirmation(for: .stopArray))
         let action = try XCTUnwrap(state.beginArrayAction(confirmation))
         XCTAssertNil(state.beginArrayAction(confirmation))
