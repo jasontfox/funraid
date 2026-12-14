@@ -160,3 +160,15 @@ Direct SSH to `macbook` used Xcode 27.2 (27B52) at `/Applications/Xcode.app/Cont
 The focused run at `c37a84d` exited 0 on iOS 27.2 with five report, three review and eight state tests passing. Its result bundle is `/tmp/funraid-diagnostics.5yxjs5/state-check.xcresult`. Both full runs also passed all three diagnostics suites. The final runs emitted no warnings from the diagnostics state tests. The Xcode runs used direct SSH throughout and created no temporary Rex surfaces.
 
 [Prior simulator and SSH evidence](funraid-array-management-implementation-plan.md) · [App verification conventions](../architecture.md#verification)
+
+### Simulator walkthrough evidence
+
+The Release-config build of `07e46c0f3dbf18bdb849ffc86c3d9d0124219684` ran against a disposable trusted HTTPS fixture on an iOS 27.2 iPhone 17 Pro Max simulator, using Xcode 27.2 and leaf 0.20.5. Later changes covered cancellation attribution and test fixtures. The review and mail presentation code matches the walkthrough source.
+
+- Initial setup opened an empty report. A rejected synthetic connection offered reporting and produced an Authentication row without the fixture address, key, or HTTP status. A successful save cleared the history.
+- Dashboard refresh and an independent reported-services failure produced two distinct rows. The interfaces section kept its successful reading. A successful dashboard retry cleared the stale display and preserved recent history.
+- A pending refresh committed a second occurrence while review was visible. The open report stayed at one occurrence and reopening showed two. Copy Report matched the reviewed text, and Copy Address matched the recipient. A subsequent saved connection reset the report.
+- At the largest accessibility text size, the report remained scrollable and all three fallback actions remained reachable after scrolling. The accessibility inspection confirmed labels in setup, the report offer, and report review. The dashboard toolbar button was confirmed visually and by interaction.
+- The HTTPS fixture recorded five requests before and after report review and copy, eight reads total and zero mutations. The simulated mail handoff was covered by injected tests. The walkthrough did not open a mail app, send email, or verify a configured native composer on a physical device.
+
+Sanitized build logs, accessibility snapshots, screenshots, copied reports, and mock counts are available in the coordinating environment at `/tmp/funraid-diagnostics-ui-evidence-07e46c0.ILtHuRy6`. The disposable simulator, fixture listener, CA, and build scratch were removed.
