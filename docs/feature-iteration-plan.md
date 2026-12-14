@@ -38,6 +38,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 
 **Array Management (v0.20.0, build 22).** Review array mode and disk work from **Dashboard → Storage → Array Management**. On eligible Unraid 7.4.1 arrays, stop an idle array in Normal mode or start, pause, resume a non-correcting check, or cancel a parity check. Confirm each action individually. Corrections default to off when starting a check. Array Start, correcting Resume, and writes on Unraid 7.4.0 are deferred. Use **Array Operation** in the Unraid WebGUI when a control is unavailable. [Array Management design](designs/funraid-array-management.md) · [Implementation and verification](designs/funraid-array-management-implementation-plan.md#v0200-release-scope)
 
+**Diagnostics (v0.21.0, build 23).** Review app and iOS version information and recent handled failures from **Dashboard → Diagnostics** or **Report error**. The report uses fixed operation and category labels, with history kept in memory for the current connection. Compose an email to `funraid.dev@gmail.com` or copy the reviewed report and address. Sending requires a separate action in the email app. [Diagnostics design](designs/funraid-diagnostics-email.md) · [Implementation and verification](designs/funraid-diagnostics-email-implementation-plan.md)
+
 ## Iteration loop
 
 | Step | Work and completion evidence |
