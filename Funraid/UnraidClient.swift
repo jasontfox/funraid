@@ -228,6 +228,8 @@ struct UnraidClient: Sendable {
         do {
             try Task.checkCancellation()
             (data, status) = try await execute(request)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch {
             throw NotificationActionError.unconfirmed
         }

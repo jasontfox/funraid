@@ -373,6 +373,16 @@ final class NotificationsTests: XCTestCase {
         return .init(unread: unread.map(page), archive: archive.map(page), fetchedAt: .now)
     }
 
+    func testMovePreservesTransportCancellation() async {
+        let client = client(with: [.init(failure: .cancelled)])
+        do {
+            try await client.moveNotification(.archive, id: "row", for: profile)
+            XCTFail("Expected the transport cancellation to propagate")
+        } catch {
+            XCTAssertTrue(error is CancellationError, "\(error)")
+        }
+    }
+
     private func client(with replies: [FixtureProtocol.Reply]) -> UnraidClient {
         FixtureProtocol.reset(replies)
         return UnraidClient(configuration: FixtureProtocol.configuration())

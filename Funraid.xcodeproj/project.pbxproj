@@ -19,6 +19,9 @@
 		A10000000000000000000052 /* ArrayManagementClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000052 /* ArrayManagementClient.swift */; };
 		A10000000000000000000050 /* ArrayManagementReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000050 /* ArrayManagementReading.swift */; };
 		A1000000000000000000000A /* DashboardReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000D /* DashboardReadingTests.swift */; };
+		A10000000000000000000059 /* DiagnosticsReviewTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000059 /* DiagnosticsReviewTests.swift */; };
+		A1000000000000000000005A /* DiagnosticsStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000005A /* DiagnosticsStateTests.swift */; };
+		A10000000000000000000058 /* DiagnosticsReportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000058 /* DiagnosticsReportTests.swift */; };
 		A10000000000000000000055 /* ArrayManagementStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000055 /* ArrayManagementStateTests.swift */; };
 		A10000000000000000000054 /* ArrayManagementClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000054 /* ArrayManagementClientTests.swift */; };
 		A10000000000000000000051 /* ArrayManagementReadingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000051 /* ArrayManagementReadingTests.swift */; };
@@ -57,6 +60,8 @@
 		A10000000000000000000019 /* VirtualMachinesView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001C /* VirtualMachinesView.swift */; };
 		A10000000000000000000018 /* VirtualMachinesReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001B /* VirtualMachinesReading.swift */; };
 		A10000000000000000000017 /* FeatureLoad.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000001A /* FeatureLoad.swift */; };
+		A10000000000000000000057 /* DiagnosticsReview.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000057 /* DiagnosticsReview.swift */; };
+		A10000000000000000000056 /* DiagnosticsReport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000056 /* DiagnosticsReport.swift */; };
 		A10000000000000000000015 /* PluginsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000018 /* PluginsView.swift */; };
 		A10000000000000000000014 /* PluginsReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000017 /* PluginsReading.swift */; };
 		A1000000000000000000000F /* ServerOverviewView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000012 /* ServerOverviewView.swift */; };
@@ -103,6 +108,9 @@
 		A20000000000000000000052 /* ArrayManagementClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementClient.swift; sourceTree = "<group>"; };
 		A20000000000000000000050 /* ArrayManagementReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000000D /* DashboardReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DashboardReadingTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000059 /* DiagnosticsReviewTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsReviewTests.swift; sourceTree = "<group>"; };
+		A2000000000000000000005A /* DiagnosticsStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsStateTests.swift; sourceTree = "<group>"; };
+		A20000000000000000000058 /* DiagnosticsReportTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsReportTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000055 /* ArrayManagementStateTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementStateTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000054 /* ArrayManagementClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementClientTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000051 /* ArrayManagementReadingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArrayManagementReadingTests.swift; sourceTree = "<group>"; };
@@ -141,6 +149,8 @@
 		A2000000000000000000001C /* VirtualMachinesView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualMachinesView.swift; sourceTree = "<group>"; };
 		A2000000000000000000001B /* VirtualMachinesReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = VirtualMachinesReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000001A /* FeatureLoad.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FeatureLoad.swift; sourceTree = "<group>"; };
+		A20000000000000000000057 /* DiagnosticsReview.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsReview.swift; sourceTree = "<group>"; };
+		A20000000000000000000056 /* DiagnosticsReport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiagnosticsReport.swift; sourceTree = "<group>"; };
 		A20000000000000000000018 /* PluginsView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginsView.swift; sourceTree = "<group>"; };
 		A20000000000000000000017 /* PluginsReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PluginsReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000012 /* ServerOverviewView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewView.swift; sourceTree = "<group>"; };
@@ -219,6 +229,8 @@
 				A2000000000000000000001C /* VirtualMachinesView.swift */,
 				A2000000000000000000001B /* VirtualMachinesReading.swift */,
 				A2000000000000000000001A /* FeatureLoad.swift */,
+				A20000000000000000000057 /* DiagnosticsReview.swift */,
+				A20000000000000000000056 /* DiagnosticsReport.swift */,
 				A20000000000000000000018 /* PluginsView.swift */,
 				A20000000000000000000017 /* PluginsReading.swift */,
 				A20000000000000000000012 /* ServerOverviewView.swift */,
@@ -237,6 +249,9 @@
 			children = (
 				A20000000000000000000009 /* UnraidClientTests.swift */,
 				A2000000000000000000000D /* DashboardReadingTests.swift */,
+				A20000000000000000000059 /* DiagnosticsReviewTests.swift */,
+				A2000000000000000000005A /* DiagnosticsStateTests.swift */,
+				A20000000000000000000058 /* DiagnosticsReportTests.swift */,
 				A20000000000000000000055 /* ArrayManagementStateTests.swift */,
 				A20000000000000000000054 /* ArrayManagementClientTests.swift */,
 				A20000000000000000000051 /* ArrayManagementReadingTests.swift */,
@@ -382,6 +397,8 @@
 				A10000000000000000000019 /* VirtualMachinesView.swift in Sources */,
 				A10000000000000000000018 /* VirtualMachinesReading.swift in Sources */,
 				A10000000000000000000017 /* FeatureLoad.swift in Sources */,
+				A10000000000000000000057 /* DiagnosticsReview.swift in Sources */,
+				A10000000000000000000056 /* DiagnosticsReport.swift in Sources */,
 				A10000000000000000000015 /* PluginsView.swift in Sources */,
 				A10000000000000000000014 /* PluginsReading.swift in Sources */,
 				A1000000000000000000000F /* ServerOverviewView.swift in Sources */,
@@ -398,6 +415,9 @@
 			files = (
 				A10000000000000000000008 /* UnraidClientTests.swift in Sources */,
 				A1000000000000000000000A /* DashboardReadingTests.swift in Sources */,
+				A10000000000000000000059 /* DiagnosticsReviewTests.swift in Sources */,
+				A1000000000000000000005A /* DiagnosticsStateTests.swift in Sources */,
+				A10000000000000000000058 /* DiagnosticsReportTests.swift in Sources */,
 				A10000000000000000000055 /* ArrayManagementStateTests.swift in Sources */,
 				A10000000000000000000054 /* ArrayManagementClientTests.swift in Sources */,
 				A10000000000000000000051 /* ArrayManagementReadingTests.swift in Sources */,

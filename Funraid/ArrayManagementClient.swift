@@ -32,7 +32,9 @@ struct ArrayOperationDeadline: Sendable {
 }
 
 enum ArraySubmission: Equatable, Sendable {
-    case acknowledged, ambiguous, rejectedKey, writePermission
+    case acknowledged, ambiguous, transportCancelled, rejectedKey, writePermission
+
+    var isAmbiguous: Bool { self == .ambiguous || self == .transportCancelled }
 }
 
 extension ArrayManagementAction {
@@ -92,6 +94,8 @@ extension UnraidClient {
             return .rejectedKey
         } catch ArraySubmissionError.writePermission {
             return .writePermission
+        } catch is CancellationError {
+            return .transportCancelled
         } catch {
             return .ambiguous
         }

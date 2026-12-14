@@ -69,6 +69,14 @@ final class ArrayManagementClientTests: XCTestCase {
         XCTAssertEqual(ArrayTransportFixture.requests.count, replies.count)
     }
 
+    func testTransportCancellationHasDistinctSubmissionResult() async {
+        FixtureProtocol.reset([.init(failure: .cancelled)])
+        let client = UnraidClient(configuration: FixtureProtocol.configuration())
+        let result = await client.performArrayAction(.stopArray, for: profile)
+        XCTAssertEqual(result, .transportCancelled)
+        XCTAssertEqual(FixtureProtocol.requests.count, 1)
+    }
+
     func testScopedDashboardFallbackSharesDeadlineAndCannotAuthorizeActions() async throws {
         let validation = #"{"errors":[{"message":"Cannot query field \"mdResync\" on type \"Vars\".","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}"#
         let body = try ArrayManagementFixture.packet()

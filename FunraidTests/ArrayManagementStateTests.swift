@@ -152,6 +152,27 @@ final class ArrayManagementStateTests: XCTestCase {
         XCTAssertEqual(counts.writes, [.stopArray])
     }
 
+    func testCancelledTransportKeepsArrayRecoveryWithoutRecordingAFailure() async throws {
+        let normal = try ArrayManagementFixture.read()
+        let stopped = try stoppedReading()
+        let observations = Array(repeating: normal, count: 11) + [stopped, stopped]
+        let fixture = StateFixture(observations.map { .success($0) }, submission: .transportCancelled)
+        let state = makeState(fixture, reading: normal)
+        try await approve(.stopArray, state)
+
+        XCTAssertEqual(state.arrayActivity?.phase, .unconfirmed(.budgetExhausted, lastObserved: "Normal · Idle"))
+        XCTAssertEqual(state.arrayEligibility(.stopArray), .failure(.reconciliation))
+        XCTAssertFalse(state.hasDiagnosticFailures)
+
+        await state.refresh()
+        await state.refresh()
+        XCTAssertEqual(state.arrayActivity?.phase, .verified(.transitioned, ambiguousDelivery: true))
+        XCTAssertFalse(state.hasDiagnosticFailures)
+        let counts = await fixture.counts()
+        XCTAssertEqual(counts.reads, 13)
+        XCTAssertEqual(counts.writes, [.stopArray])
+    }
+
     func testExplicitWritePermissionEndsWithoutVerification() async throws {
         let normal = try ArrayManagementFixture.read()
         let fixture = StateFixture([.success(normal)], submission: .writePermission)
