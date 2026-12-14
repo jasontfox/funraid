@@ -89,4 +89,4 @@ A read with one usable page replaces the snapshot with that fresh page and an un
 | Modify for verification | `FunraidTests/NotificationsTests.swift`, `FunraidTests/UnraidClientTests.swift` |
 | Modify for documentation | `README.md`, `docs/designs/funraid-notification-actions.md`, `docs/feature-iteration-plan.md` |
 | Create for the completed review | `docs/designs/reviews/funraid-notification-actions/zoom_out_report.md`, `docs/designs/reviews/funraid-notification-actions/comprehension_report.md`, `docs/designs/reviews/funraid-notification-actions/critic_report.md`, `docs/designs/reviews/funraid-notification-actions/intermediate_zoom_out_report.md`, `docs/designs/reviews/funraid-notification-actions/implementation_readiness_report.md`, `docs/designs/reviews/funraid-notification-actions/consolidated_review_report.md` |
-| Modify at release | `Funraid.xcodeproj/project.pbxproj` for versioning. [GitFlow conventions](../../README.md#branches) |
+| Modify at release | `Funraid.xcodeproj/project.pbxproj` for versioning. [GitFlow conventions](../../ARCHITECTURE.md#branches) |

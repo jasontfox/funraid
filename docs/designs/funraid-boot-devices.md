@@ -60,7 +60,7 @@ Both live keys returned the USB flash device. Fixtures cover internal devices, p
 
 1. Register API, model and tests. Verify the POST endpoint, saved key and named GraphQL operation and fields. Sort unordered internal members by index, retaining the first row for duplicate indices and dropping negative or missing indices. Accept a clean empty list and reject missing lists. Missing, malformed or error-affected fields preserve siblings and mark the result partial. Accept zero free, reject free above total, and reject totals exceeding Int64.max divided by 1,000. Test HTTP and GraphQL denial, key rejection and unrelated errors.
 2. Wire loaders and view. Verify refresh failure preserves the previous snapshot and its timestamp and profile reset clears it. Compare the reported flash type, status, filesystem and capacity in simulator and live GraphQL. Match displayed type, status, filesystem and rounded decimal capacity with the same live device returned by GraphQL. Check the full labels at the largest Dynamic Type size.
-3. Run the shared Funraid Xcode scheme on iOS 26.5 and 27.2 and verify the iPhone Release app’s signature, version 0.13.0 and build 13. [Repository release sequence](../../README.md#branches)
+3. Run the shared Funraid Xcode scheme on iOS 26.5 and 27.2 and verify the iPhone Release app’s signature, version 0.13.0 and build 13. [Repository release sequence](../../ARCHITECTURE.md#branches)
 4. Publish the GitHub source release `v0.13.0` after the merge to main, compare the tag tree with the tested feature commit’s tree, and sync develop.
 
 [Consolidated EGM review](reviews/funraid-boot-devices/consolidated_review_report.md)
