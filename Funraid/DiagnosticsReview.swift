@@ -116,23 +116,15 @@ struct DiagnosticsRoot: View {
                     ProgressView("Loading connection")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.mochaBase)
+                        .toolbar { FunraidTitleToolbarItem() }
                 } else if state.profile == nil {
-                    ConnectionView(state: state)
+                    ConnectionView(state: state, showDiagnostics: showReview)
+                        .toolbar { FunraidTitleToolbarItem() }
                 } else {
-                    DashboardView(state: state)
+                    DashboardView(state: state, showDiagnostics: showReview)
                 }
             }
-            .navigationTitle("Funraid")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .principal) { FunraidTitle() }
-                if !state.isLoadingProfile {
-                    ToolbarItem(placement: .topBarLeading) {
-                        Button("Diagnostics", action: showReview)
-                            .accessibilityLabel("Diagnostics")
-                    }
-                }
-            }
             .toolbarBackground(Color.mochaBase, for: .navigationBar)
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {

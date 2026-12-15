@@ -3,6 +3,7 @@ import SwiftUI
 struct ConnectionView: View {
     let state: FunraidState
     let editing: Bool
+    let showDiagnostics: (() -> Void)?
     let onDone: () -> Void
 
     @State private var address: String
@@ -11,9 +12,15 @@ struct ConnectionView: View {
     @State private var isSubmitting = false
     @State private var confirmsRemoval = false
 
-    init(state: FunraidState, editing: Bool = false, onDone: @escaping () -> Void = {}) {
+    init(
+        state: FunraidState,
+        editing: Bool = false,
+        showDiagnostics: (() -> Void)? = nil,
+        onDone: @escaping () -> Void = {}
+    ) {
         self.state = state
         self.editing = editing
+        self.showDiagnostics = showDiagnostics
         self.onDone = onDone
         _address = State(initialValue: editing ? state.profile?.origin.absoluteString ?? "" : "")
     }
@@ -63,7 +70,7 @@ struct ConnectionView: View {
             }
             .listRowBackground(Color.mochaSurface)
 
-            if !editing { FunraidFooter() }
+            if !editing { FunraidFooter(showDiagnostics: showDiagnostics) }
         }
         .scrollContentBackground(.hidden)
         .background(Color.mochaBase)
