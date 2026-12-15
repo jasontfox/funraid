@@ -4,6 +4,7 @@ struct DashboardView: View {
     let state: FunraidState
     let showDiagnostics: () -> Void
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @ScaledMetric(relativeTo: .title) private var islandHeadingSize = 25.0
     @State private var editingConnection = false
 
     var body: some View {
@@ -22,131 +23,156 @@ struct DashboardView: View {
                 .listRowBackground(Color.mochaSurface)
             }
 
-            Section("Server") {
-                LabeledValueRow("Name", value: state.reading?.name ?? "Unavailable")
-                LabeledValueRow("Unraid version", value: state.reading?.version ?? "Unavailable")
-                NavigationLink {
-                    ServerOverviewView(state: state)
-                } label: {
-                    Label("Server Overview", systemImage: "server.rack")
+            Section {
+                islandHeading("Server")
+                Group {
+                    LabeledValueRow("Name", value: state.reading?.name ?? "Unavailable")
+                    LabeledValueRow("Unraid version", value: state.reading?.version ?? "Unavailable")
+                    NavigationLink {
+                        ServerOverviewView(state: state)
+                    } label: {
+                        Label("Server Overview", systemImage: "server.rack")
+                    }
+                    NavigationLink {
+                        NotificationsView(state: state)
+                    } label: {
+                        Label("Notifications", systemImage: "bell")
+                    }
+                    NavigationLink {
+                        NetworkServicesView(state: state)
+                    } label: {
+                        Label("Network and Services", systemImage: "network")
+                    }
+                    NavigationLink {
+                        RemoteAccessView(state: state)
+                    } label: {
+                        Label("Remote Access", systemImage: "lock.shield")
+                    }
+                    NavigationLink {
+                        PowerView(state: state)
+                    } label: {
+                        Label("Power", systemImage: "bolt")
+                    }
+                    NavigationLink {
+                        SystemLogView(state: state)
+                    } label: {
+                        Label("System Log", systemImage: "doc.plaintext")
+                    }
                 }
-                NavigationLink {
-                    NotificationsView(state: state)
-                } label: {
-                    Label("Notifications", systemImage: "bell")
-                }
-                NavigationLink {
-                    NetworkServicesView(state: state)
-                } label: {
-                    Label("Network and Services", systemImage: "network")
-                }
-                NavigationLink {
-                    RemoteAccessView(state: state)
-                } label: {
-                    Label("Remote Access", systemImage: "lock.shield")
-                }
-                NavigationLink {
-                    PowerView(state: state)
-                } label: {
-                    Label("Power", systemImage: "bolt")
-                }
-                NavigationLink {
-                    SystemLogView(state: state)
-                } label: {
-                    Label("System Log", systemImage: "doc.plaintext")
-                }
+                .listRowBackground(IslandBackground(position: .middle))
                 NavigationLink {
                     ServerSettingsView(state: state)
                 } label: {
                     Label("Server Settings", systemImage: "gearshape")
                 }
+                .listRowBackground(IslandBackground(position: .bottom))
             }
             .foregroundStyle(Color.mochaText)
-            .listRowBackground(Color.mochaSurface)
+            .listRowSeparatorTint(Color.mochaText.opacity(0.12))
+            .listSectionMargins(.horizontal, 18)
+            .listSectionMargins(.top, 18)
+            .listSectionMargins(.bottom, 0)
 
-            Section("Storage") {
-                let array = state.reading?.array
-                let status = array?.status ?? .unavailable
-                let showsDiskWarning = status == .degraded || status == .startedHealthUnconfirmed
-                LabeledValueRow("Array status") {
-                    Text(status.rawValue)
-                        .foregroundStyle(showsDiskWarning ? Color.mochaWarning : Color.mochaText)
-                }
+            Section {
+                islandHeading("Storage")
+                Group {
+                    let array = state.reading?.array
+                    let status = array?.status ?? .unavailable
+                    let showsDiskWarning = status == .degraded || status == .startedHealthUnconfirmed
+                    LabeledValueRow("Array status") {
+                        Text(status.rawValue)
+                            .foregroundStyle(showsDiskWarning ? Color.mochaWarning : Color.mochaText)
+                    }
 
-                if let array, showsDiskWarning {
-                    ForEach(array.namedDiskIssues, id: \.self) { issue in
-                        if let slot = issue.slot {
-                            LabeledValueRow(Text(slot.title)) {
-                                Text(issue.condition.rawValue).foregroundStyle(Color.mochaRed)
+                    if let array, showsDiskWarning {
+                        ForEach(array.namedDiskIssues, id: \.self) { issue in
+                            if let slot = issue.slot {
+                                LabeledValueRow(Text(slot.title)) {
+                                    Text(issue.condition.rawValue).foregroundStyle(Color.mochaRed)
+                                }
                             }
                         }
-                    }
-                    if array.hasUnavailableSlotDetails {
-                        if let missingCount = array.missingCount, missingCount > 0 {
-                            LabeledValueRow("Missing disks", value: missingCount.formatted())
+                        if array.hasUnavailableSlotDetails {
+                            if let missingCount = array.missingCount, missingCount > 0 {
+                                LabeledValueRow("Missing disks", value: missingCount.formatted())
+                            }
+                            if let disabledCount = array.disabledCount, disabledCount > 0 {
+                                LabeledValueRow("Reported disabled slots", value: disabledCount.formatted())
+                            }
+                            Text("Affected slot details unavailable")
+                                .font(.footnote)
+                                .foregroundStyle(Color.mochaWarning)
                         }
-                        if let disabledCount = array.disabledCount, disabledCount > 0 {
-                            LabeledValueRow("Reported disabled slots", value: disabledCount.formatted())
-                        }
-                        Text("Affected slot details unavailable")
-                            .font(.footnote)
-                            .foregroundStyle(Color.mochaWarning)
                     }
-                }
 
-                LabeledValueRow("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
-                attachedDrives(for: array)
-                NavigationLink {
-                    ArrayManagementView(state: state)
-                } label: {
-                    Label("Array Management", systemImage: "internaldrive")
+                    LabeledValueRow("Parity check", value: (state.reading?.parityCheck ?? .unavailable).rawValue)
+                    attachedDrives(for: array)
+                    NavigationLink {
+                        ArrayManagementView(state: state)
+                    } label: {
+                        Label("Array Management", systemImage: "internaldrive")
+                    }
+                    NavigationLink {
+                        StorageDetailView(state: state)
+                    } label: {
+                        Label("Storage Detail", systemImage: "internaldrive")
+                    }
+                    NavigationLink {
+                        ParityHistoryView(state: state)
+                    } label: {
+                        Label("Parity History", systemImage: "clock.arrow.circlepath")
+                    }
                 }
-                NavigationLink {
-                    StorageDetailView(state: state)
-                } label: {
-                    Label("Storage Detail", systemImage: "internaldrive")
-                }
-                NavigationLink {
-                    ParityHistoryView(state: state)
-                } label: {
-                    Label("Parity History", systemImage: "clock.arrow.circlepath")
-                }
+                .listRowBackground(IslandBackground(position: .middle))
                 NavigationLink {
                     BootDevicesView(state: state)
                 } label: {
                     Label("Boot Devices", systemImage: "externaldrive")
                 }
+                .listRowBackground(IslandBackground(position: .bottom))
             }
             .foregroundStyle(Color.mochaText)
-            .listRowBackground(Color.mochaSurface)
+            .listRowSeparatorTint(Color.mochaText.opacity(0.12))
+            .listSectionMargins(.horizontal, 18)
+            .listSectionMargins(.top, 18)
+            .listSectionMargins(.bottom, 0)
 
             Section {
-                NavigationLink {
-                    DockerView(state: state)
-                } label: {
-                    Label("Docker", systemImage: "shippingbox")
+                islandHeading("Apps")
+                Group {
+                    NavigationLink {
+                        DockerView(state: state)
+                    } label: {
+                        Label("Docker", systemImage: "shippingbox")
+                    }
+                    NavigationLink {
+                        SharesView(state: state)
+                    } label: {
+                        Label("Shares", systemImage: "folder")
+                    }
+                    NavigationLink {
+                        PluginsView(state: state)
+                    } label: {
+                        Label("Plugins", systemImage: "puzzlepiece")
+                    }
                 }
-                NavigationLink {
-                    SharesView(state: state)
-                } label: {
-                    Label("Shares", systemImage: "folder")
-                }
-                NavigationLink {
-                    PluginsView(state: state)
-                } label: {
-                    Label("Plugins", systemImage: "puzzlepiece")
-                }
+                .listRowBackground(IslandBackground(position: .middle))
                 NavigationLink {
                     VirtualMachinesView(state: state)
                 } label: {
                     Label("Virtual Machines", systemImage: "desktopcomputer")
                 }
+                .listRowBackground(IslandBackground(position: .bottom))
             }
             .foregroundStyle(Color.mochaText)
-            .listRowBackground(Color.mochaSurface)
+            .listRowSeparatorTint(Color.mochaText.opacity(0.12))
+            .listSectionMargins(.horizontal, 18)
+            .listSectionMargins(.top, 18)
+            .listSectionMargins(.bottom, 0)
 
             FunraidFooter(showDiagnostics: showDiagnostics)
         }
+        .listStyle(.insetGrouped)
         .scrollContentBackground(.hidden)
         .background(Color.mochaBase)
         .refreshable { await state.refresh() }
@@ -183,6 +209,70 @@ struct DashboardView: View {
                 .navigationTitle("Connection")
                 .navigationBarTitleDisplayMode(.inline)
             }
+        }
+    }
+
+    private func islandHeading(_ title: LocalizedStringKey) -> some View {
+        Text(title)
+            .font(.system(size: islandHeadingSize, weight: .heavy, design: .rounded))
+            .foregroundStyle(Color.mochaAccent)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 10)
+            .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+            .accessibilityAddTraits(.isHeader)
+            .listRowInsets(EdgeInsets())
+            .listRowSeparator(.hidden)
+            .listRowBackground(IslandBackground(position: .top))
+    }
+
+    private struct IslandBackground: View {
+        enum Position {
+            case top
+            case middle
+            case bottom
+        }
+
+        let position: Position
+
+        var body: some View {
+            corners(radius: 26)
+                .fill(Color.mochaSurface)
+                .overlay {
+                    corners(radius: 26)
+                        .fill(Color.mochaText.opacity(0.14))
+                }
+                .overlay {
+                    corners(radius: 25)
+                        .fill(Color.mochaSurface)
+                        .overlay {
+                            if position == .top {
+                                Color.mochaAccent.opacity(0.12)
+                                    .clipShape(corners(radius: 25))
+                            }
+                        }
+                        .overlay(alignment: .bottom) {
+                            if position == .top {
+                                Color.mochaAccent.opacity(0.28)
+                                    .frame(height: 1)
+                            }
+                        }
+                        .padding(.horizontal, 1)
+                        .padding(.top, position == .top ? 1 : 0)
+                        .padding(.bottom, position == .bottom ? 1 : 0)
+                }
+                .accessibilityHidden(true)
+                .allowsHitTesting(false)
+        }
+
+        private func corners(radius: CGFloat) -> UnevenRoundedRectangle {
+            UnevenRoundedRectangle(
+                topLeadingRadius: position == .top ? radius : 0,
+                bottomLeadingRadius: position == .bottom ? radius : 0,
+                bottomTrailingRadius: position == .bottom ? radius : 0,
+                topTrailingRadius: position == .top ? radius : 0,
+                style: .continuous
+            )
         }
     }
 
