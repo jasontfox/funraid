@@ -4,7 +4,10 @@ umask 077
 
 work_dir="${RUNNER_TEMP:?}/funraid-testflight"
 keychain="$work_dir/signing.keychain-db"
-profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+profile_dirs=(
+    "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+    "$HOME/Library/MobileDevice/Provisioning Profiles"
+)
 archive="$work_dir/Funraid.xcarchive"
 bundle_id=io.github.jasontfox.funraid
 team_id=VKUX7MVU67
@@ -16,14 +19,13 @@ fail() {
 
 show_signing_errors() {
     python3 - "$work_dir" "$1" <<'PY'
-import plistlib
 import re
 import sys
 from pathlib import Path
 
 work = Path(sys.argv[1])
 certificate = (work / "certificate-name").read_text()
-profile = plistlib.loads((work / "profile.plist").read_bytes())["Name"]
+profile = (work / "profile-name").read_text()
 errors = re.compile(
     r"\berror:|^security:|"
     r": (?:errSec\w+|code object is not signed|invalid signature|"
@@ -121,14 +123,30 @@ if len(matching) != 1:
     sys.exit("Expected one valid Apple Distribution identity for the team that matches the profile.")
 
 uuid = str(UUID(profile["UUID"])).upper()
+name = profile.get("Name")
+if not isinstance(name, str) or not name.strip() or not name.isprintable():
+    sys.exit("Expected a valid provisioning profile name.")
+
 (work / "profile-uuid").write_text(uuid)
+(work / "profile-name").write_text(name)
 fingerprint = matching.pop()
 (work / "certificate-sha1").write_text(fingerprint)
 (work / "certificate-name").write_text(identities[fingerprint])
 PY
 
-    mkdir -p "$profile_dir"
-    cp "$work_dir/profile.mobileprovision" "$profile_dir/$(cat "$work_dir/profile-uuid").mobileprovision"
+    local profile_dir profile_path profile_uuid previous_profile_path=""
+    profile_uuid="$(cat "$work_dir/profile-uuid")"
+    for profile_dir in "${profile_dirs[@]}"; do
+        mkdir -p "$profile_dir"
+        profile_path="$(cd "$profile_dir" && pwd -P)/$profile_uuid.mobileprovision"
+        [[ "$profile_path" != "$previous_profile_path" ]] || continue
+        if [[ -e "$profile_path" || -L "$profile_path" ]]; then
+            fail "A provisioning profile with the expected UUID is already installed."
+        fi
+        printf '%s\n' "$profile_path" >> "$work_dir/installed-profiles"
+        cp "$work_dir/profile.mobileprovision" "$profile_path"
+        previous_profile_path="$profile_path"
+    done
 }
 
 verify_app() {
@@ -153,8 +171,9 @@ verify_app() {
 }
 
 build_archive() {
-    local profile_uuid fingerprint certificate_name build version
+    local profile_uuid profile_name fingerprint certificate_name build version
     profile_uuid="$(cat "$work_dir/profile-uuid")"
+    profile_name="$(cat "$work_dir/profile-name")"
     fingerprint="$(cat "$work_dir/certificate-sha1")"
     certificate_name="$(cat "$work_dir/certificate-name")"
     build="$((1000 + GITHUB_RUN_NUMBER))"
@@ -174,10 +193,10 @@ PYTHON
     run_private archive xcodebuild "${project[@]}" -archivePath "$archive" \
         -derivedDataPath "$work_dir/DerivedData" archive \
         "CURRENT_PROJECT_VERSION=$build" "DEVELOPMENT_TEAM=$team_id" CODE_SIGN_STYLE=Manual \
-        "CODE_SIGN_IDENTITY=$certificate_name" "PROVISIONING_PROFILE_SPECIFIER=$profile_uuid"
+        "CODE_SIGN_IDENTITY=$certificate_name" "PROVISIONING_PROFILE_SPECIFIER=$profile_name"
     verify_app "$archive/Products/Applications/Funraid.app" "$version" "$build" "$profile_uuid" "$fingerprint"
 
-    python3 - "$work_dir" "$bundle_id" "$team_id" "$profile_uuid" "$fingerprint" <<'PY'
+    python3 - "$work_dir" "$bundle_id" "$team_id" "$profile_name" "$fingerprint" <<'PY'
 import plistlib
 import sys
 from pathlib import Path
@@ -216,8 +235,11 @@ upload() {
 }
 
 cleanup() {
-    if [[ -s "$work_dir/profile-uuid" ]]; then
-        rm -f -- "$profile_dir/$(cat "$work_dir/profile-uuid").mobileprovision"
+    if [[ -f "$work_dir/installed-profiles" ]]; then
+        local profile_path
+        while IFS= read -r profile_path; do
+            rm -f -- "$profile_path"
+        done < "$work_dir/installed-profiles"
     fi
     if [[ -f "$keychain" ]]; then
         security delete-keychain "$keychain" >/dev/null 2>&1 || true
