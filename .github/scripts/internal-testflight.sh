@@ -14,13 +14,52 @@ fail() {
     exit 1
 }
 
+show_signing_errors() {
+    python3 - "$work_dir" "$1" <<'PY'
+import plistlib
+import re
+import sys
+from pathlib import Path
+
+work = Path(sys.argv[1])
+certificate = (work / "certificate-name").read_text()
+profile = plistlib.loads((work / "profile.plist").read_bytes())["Name"]
+errors = re.compile(
+    r"\berror:|^security:|"
+    r": (?:errSec\w+|code object is not signed|invalid signature|"
+    r"a sealed resource|resource envelope|CSSMERR_)",
+    re.IGNORECASE,
+)
+shown = set()
+for line in (work / f"{sys.argv[2]}.log").read_text(errors="replace").splitlines():
+    if not errors.search(line):
+        continue
+    for name, replacement in [(certificate, "[certificate]"), (profile, "[profile]")]:
+        if name:
+            line = re.sub(re.escape(name), replacement, line, flags=re.IGNORECASE)
+    line = "".join(character for character in line if character.isprintable())[:500]
+    if line not in shown:
+        print(f"  {line}")
+        shown.add(line)
+        if len(shown) == 5:
+            break
+PY
+}
+
 run_private() {
     local stage="$1"
     shift
-    local status codes
+    local status codes=""
     "$@" >"$work_dir/$stage.log" 2>&1 && return 0
     status=$?
-    codes="$(grep -Eo 'ITMS-[0-9]{5}' "$work_dir/$stage.log" | sort -u | paste -sd, - || true)"
+    case "$stage" in
+        archive|verify-signature|extract-certificate|verify-profile)
+            show_signing_errors "$stage" >&2 2>/dev/null || true
+            ;;
+        upload)
+            codes="$(grep -Eo 'ITMS-[0-9]{5}' "$work_dir/$stage.log" | sort -u | paste -sd, - || true)"
+            ;;
+    esac
     fail "$stage failed (exit $status)${codes:+ with App Store Connect codes $codes}."
 }
 
@@ -70,10 +109,10 @@ if (
 ):
     sys.exit("Expected a current App Store distribution profile for Funraid and its Apple team.")
 
-identities = re.findall(
-    rf'(?m)^\s*\d+\) ([0-9A-F]{{40}}) "Apple Distribution: [^"\n]+ \({team}\)"$',
+identities = dict(re.findall(
+    rf'(?m)^\s*\d+\) ([0-9A-F]{{40}}) "(Apple Distribution: [^"\n]+ \({team}\))"$',
     (work / "identity.log").read_text(),
-)
+))
 profile_certificates = {
     hashlib.sha1(certificate).hexdigest().upper() for certificate in profile["DeveloperCertificates"]
 }
@@ -83,7 +122,9 @@ if len(matching) != 1:
 
 uuid = str(UUID(profile["UUID"])).upper()
 (work / "profile-uuid").write_text(uuid)
-(work / "certificate-sha1").write_text(matching.pop())
+fingerprint = matching.pop()
+(work / "certificate-sha1").write_text(fingerprint)
+(work / "certificate-name").write_text(identities[fingerprint])
 PY
 
     mkdir -p "$profile_dir"
@@ -112,9 +153,10 @@ verify_app() {
 }
 
 build_archive() {
-    local profile_uuid fingerprint build version
+    local profile_uuid fingerprint certificate_name build version
     profile_uuid="$(cat "$work_dir/profile-uuid")"
     fingerprint="$(cat "$work_dir/certificate-sha1")"
+    certificate_name="$(cat "$work_dir/certificate-name")"
     build="$((1000 + GITHUB_RUN_NUMBER))"
     local project=(-project Funraid.xcodeproj -scheme Funraid -configuration Release -destination 'generic/platform=iOS')
 
@@ -132,7 +174,7 @@ PYTHON
     run_private archive xcodebuild "${project[@]}" -archivePath "$archive" \
         -derivedDataPath "$work_dir/DerivedData" archive \
         "CURRENT_PROJECT_VERSION=$build" "DEVELOPMENT_TEAM=$team_id" CODE_SIGN_STYLE=Manual \
-        "CODE_SIGN_IDENTITY=$fingerprint" "PROVISIONING_PROFILE_SPECIFIER=$profile_uuid"
+        "CODE_SIGN_IDENTITY=$certificate_name" "PROVISIONING_PROFILE_SPECIFIER=$profile_uuid"
     verify_app "$archive/Products/Applications/Funraid.app" "$version" "$build" "$profile_uuid" "$fingerprint"
 
     python3 - "$work_dir" "$bundle_id" "$team_id" "$profile_uuid" "$fingerprint" <<'PY'
