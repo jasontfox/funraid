@@ -7,7 +7,7 @@ enum DiagnosticOperation: Hashable, Sendable {
     case readParityHistory, readNotifications, readPower, readSystemLog, readBootDevices, readRemoteAccess
     case readNetworkInterfaces, readReportedServices
     case readSettingsIdentity, readSettingsLicense, readSettingsTime, readSettingsRoles, readSettingsWebGUI
-    case dockerStart, dockerStop, dockerUpdate
+    case dockerStart, dockerStop, dockerUpdate, dockerCheckUpdates
     case archiveNotification, markNotificationUnread
     case saveWebGUITheme
     case stopArray, startParity, pauseParity, resumeParity, cancelParity
@@ -42,6 +42,7 @@ enum DiagnosticOperation: Hashable, Sendable {
         case .dockerStart: ("Docker", "Start")
         case .dockerStop: ("Docker", "Stop")
         case .dockerUpdate: ("Docker", "Update")
+        case .dockerCheckUpdates: ("Docker", "Check for updates")
         case .archiveNotification: ("Notifications", "Archive")
         case .markNotificationUnread: ("Notifications", "Mark unread")
         case .saveWebGUITheme: ("Server Settings", "Save WebGUI theme")
@@ -103,6 +104,13 @@ enum DiagnosticCategory: Hashable, Sendable {
                  .serverCertificateHasUnknownRoot, .serverCertificateNotYetValid:
                 return .tlsTrust
             default: return .other
+            }
+        case let error as DockerUpdateCheckError:
+            switch error {
+            case .writePermissionRequired: return .permissions
+            case .unavailable: return .compatibility
+            case .serverFailure: return .unexpectedResponse
+            case .unconfirmed: return .actionUnconfirmed
             }
         case let error as DockerActionError:
             switch error {

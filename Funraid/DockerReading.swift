@@ -127,6 +127,21 @@ enum DockerReadError: LocalizedError, Equatable {
     }
 }
 
+enum DockerUpdateCheckError: Error, Equatable {
+    case writePermissionRequired
+    case unavailable
+    case serverFailure
+    case unconfirmed
+}
+
+enum DockerUpdateCheckStatus: Equatable {
+    case checking
+    case finished
+    case reloadFailed
+    case rejectedKey
+    case failed(DockerUpdateCheckError)
+}
+
 enum DockerAction: String, Sendable {
     case start = "Start"
     case stop = "Stop"
