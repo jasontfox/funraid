@@ -373,6 +373,175 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(FixtureProtocol.requests.count, 9)
     }
 
+    func testDockerUpdateCheckSendsExactMutationWithNoVariables() async throws {
+        let client = client(with: [checkAcknowledgment])
+        try await client.checkDockerUpdates(for: profile)
+
+        XCTAssertEqual(FixtureProtocol.requests.count, 1)
+        let request = try XCTUnwrap(FixtureProtocol.requests.first)
+        XCTAssertEqual(request.httpMethod, "POST")
+        XCTAssertEqual(request.url, profile.graphQLEndpoint)
+        XCTAssertEqual(request.value(forHTTPHeaderField: "x-api-key"), profile.apiKey)
+        XCTAssertEqual(request.timeoutInterval, 300)
+        let body = try XCTUnwrap(request.httpBody)
+        let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: String])
+        XCTAssertEqual(packet, ["query": "mutation FunraidCheckDockerUpdates { refreshDockerDigests }"])
+    }
+
+    func testFailedDockerUpdateChecksKeepInventoryAndDoNotReadBack() async throws {
+        let cases: [(FixtureProtocol.Reply, DockerUpdateCheckStatus, String)] = [
+            (.init(401, "{}"), .rejectedKey, "Authentication"),
+            (.init(200, #"{"errors":[{"extensions":{"code":"UNAUTHENTICATED"}}]}"#), .rejectedKey, "Authentication"),
+            (.init(403, "{}"), .failed(.writePermissionRequired), "Permissions"),
+            (.init(200, #"{"errors":[{"path":["refreshDockerDigests"],"extensions":{"code":"FORBIDDEN"}}]}"#),
+             .failed(.writePermissionRequired), "Permissions"),
+            (.init(200, #"{"errors":[{"extensions":{"code":"UNAUTHORIZED"}}]}"#),
+             .failed(.writePermissionRequired), "Permissions"),
+            (.init(400, #"{"errors":[{"message":"Cannot query field \"refreshDockerDigests\" on type \"Mutation\".","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}"#),
+             .failed(.unavailable), "Compatibility"),
+            (.init(400, #"{"errors":[{"message":"Cannot query field \"docker\" on type \"Mutation\"."}]}"#),
+             .failed(.unconfirmed), "Action unconfirmed"),
+            (.init(200, #"{"errors":[{"path":["docker"],"extensions":{"code":"FORBIDDEN"}}]}"#),
+             .failed(.unconfirmed), "Action unconfirmed"),
+            (.init(200, #"{"data":{"refreshDockerDigests":false}}"#), .failed(.serverFailure), "Unexpected response"),
+            (.init(200, #"{"data":{"refreshDockerDigests":"true"}}"#), .failed(.unconfirmed), "Action unconfirmed"),
+            (.init(200, #"{"data":{"refreshDockerDigests":true},"errors":[{"message":"private registry text"}]}"#),
+             .failed(.unconfirmed), "Action unconfirmed"),
+            (.init(400, #"{"data":{"refreshDockerDigests":true}}"#), .failed(.unconfirmed), "Action unconfirmed"),
+            (.init(500, "{}"), .failed(.unconfirmed), "Action unconfirmed"),
+            (.init(failure: .timedOut), .failed(.unconfirmed), "Timeout"),
+            (.init(failure: .networkConnectionLost), .failed(.unconfirmed), "Unreachable")
+        ]
+        for (reply, expected, category) in cases {
+            let state = actionState(with: [inventory(), reply])
+            await state.refreshDocker()
+            let inventory = try XCTUnwrap(state.dockerReading)
+            let task = try XCTUnwrap(state.beginDockerUpdateCheck())
+            await task.value
+
+            XCTAssertEqual(state.dockerUpdateCheckStatus, expected)
+            XCTAssertEqual(state.dockerReading, inventory)
+            XCTAssertEqual(FixtureProtocol.requests.count, 2)
+            let report = state.makeDiagnosticReport().body
+            XCTAssertTrue(report.contains("Docker / Check for updates / \(category) /"))
+            XCTAssertFalse(report.contains("private registry text"))
+        }
+    }
+
+    func testDockerUpdateCheckRefreshesSelectedContainerAndKeepsUnknownStatus() async throws {
+        let mixed = FixtureProtocol.Reply(200, """
+            {"data":{"docker":{"containers":[
+              {"id":"opaque","names":["/A"],"state":"RUNNING","imageId":"old","isUpdateAvailable":true},
+              {"id":"unknown","names":["/B"],"state":"RUNNING"}
+            ]}}}
+            """)
+        let state = actionState(with: [inventory(update: false), checkAcknowledgment, mixed])
+        XCTAssertNil(state.beginDockerUpdateCheck())
+        await state.refreshDocker()
+        let task = try XCTUnwrap(state.beginDockerUpdateCheck())
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .checking)
+        state.selectDockerContainer("opaque")
+        await task.value
+
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .finished)
+        XCTAssertEqual(state.selectedDockerContainer?.update, .available)
+        XCTAssertEqual(state.selectedDockerContainer?.imageID, "old")
+        XCTAssertEqual(state.dockerReading?.containers.first(where: { $0.id == "unknown" })?.update, .unknown)
+        XCTAssertEqual(FixtureProtocol.requests.count, 3)
+        XCTAssertTrue(try query(FixtureProtocol.requests[2]).hasPrefix("query FunraidDockerContainers"))
+    }
+
+    func testFailedDockerUpdateCheckReadbackRetainsInventoryAndOrdinaryRefreshRecovers() async throws {
+        let state = actionState(with: [
+            inventory(update: false), checkAcknowledgment, .init(failure: .timedOut), inventory(update: true)
+        ])
+        await state.refreshDocker()
+        let inventory = try XCTUnwrap(state.dockerReading)
+        let task = try XCTUnwrap(state.beginDockerUpdateCheck())
+        await task.value
+
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .reloadFailed)
+        XCTAssertEqual(state.dockerReading, inventory)
+        XCTAssertEqual(state.dockerError as? UnraidError, .timedOut)
+        XCTAssertNil(state.beginDockerUpdateCheck())
+        XCTAssertTrue(state.makeDiagnosticReport().body.contains("Docker / Read / Timeout /"))
+        XCTAssertEqual(FixtureProtocol.requests.count, 3)
+
+        await state.refreshDocker()
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .finished)
+        XCTAssertEqual(state.dockerReading?.containers.first?.update, .available)
+        XCTAssertEqual(FixtureProtocol.requests.count, 4)
+        XCTAssertTrue(try query(FixtureProtocol.requests[3]).hasPrefix("query FunraidDockerContainers"))
+    }
+
+    func testDockerUpdateCheckSerializesWritesAndSupersedesOlderReads() async throws {
+        let state = actionState(with: [inventory(update: false), checkAcknowledgment,
+                                       inventory(update: false), inventory(update: true)])
+        await state.refreshDocker()
+        state.selectDockerContainer("opaque")
+        let target = try XCTUnwrap(state.selectedDockerContainer)
+        let confirmation = try XCTUnwrap(state.dockerConfirmation(for: .stop, container: target))
+        FixtureProtocol.holdReplies()
+        defer { FixtureProtocol.resumeReplies() }
+
+        let check = try XCTUnwrap(state.beginDockerUpdateCheck())
+        XCTAssertNil(state.beginDockerUpdateCheck())
+        XCTAssertNil(state.beginDockerAction(confirmation))
+        XCTAssertNil(state.dockerConfirmation(for: .stop, container: target))
+        try await waitForRequests(2)
+        let earlierRead = Task { await state.refreshDocker() }
+        try await waitForRequests(3)
+        XCTAssertTrue(FixtureProtocol.releaseNext())
+
+        try await waitForRequests(4)
+        await earlierRead.value
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .checking)
+        var joinedRead: Task<Void, Never>?
+        await withCheckedContinuation { (started: CheckedContinuation<Void, Never>) in
+            joinedRead = Task {
+                started.resume()
+                await state.refreshDocker()
+            }
+        }
+        XCTAssertTrue(FixtureProtocol.releaseNext())
+        await joinedRead?.value
+        await check.value
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .finished)
+        XCTAssertEqual(state.selectedDockerContainer?.update, .available)
+        XCTAssertNil(state.beginDockerAction(confirmation))
+        XCTAssertEqual(FixtureProtocol.requests.count, 4)
+    }
+
+    func testProfileChangeDiscardsDockerUpdateCheckDuringMutationOrReadback() async throws {
+        let replacement = try ServerProfile(address: "https://secondary.example", apiKey: "secondary-test-key")
+        for holdReadback in [false, true] {
+            var replies = [inventory(), checkAcknowledgment]
+            if holdReadback { replies.append(inventory(update: true)) }
+            replies.append(inventory(id: "new-profile"))
+            let state = actionState(with: replies)
+            await state.refreshDocker()
+            state.selectDockerContainer("opaque")
+            FixtureProtocol.holdReplies()
+            let check = try XCTUnwrap(state.beginDockerUpdateCheck())
+            try await waitForRequests(2)
+            if holdReadback {
+                XCTAssertTrue(FixtureProtocol.releaseNext())
+                try await waitForRequests(3)
+            }
+
+            state.setProfile(replacement, reading: nil)
+            FixtureProtocol.resumeReplies()
+            await check.value
+            XCTAssertNil(state.dockerUpdateCheckStatus)
+            XCTAssertNil(state.dockerReading)
+            XCTAssertNil(state.selectedDockerContainer)
+            XCTAssertFalse(state.hasDiagnosticFailures)
+            await state.refreshDocker()
+            XCTAssertEqual(state.dockerReading?.containers.first?.id, "new-profile")
+            XCTAssertEqual(FixtureProtocol.requests.count, holdReadback ? 4 : 3)
+        }
+    }
+
     func testDockerUpdateConfirmsExactImageAndFollowsAcknowledgedReplacement() async throws {
         for returnedID in ["opaque", "replacement"] {
             let old = inventory()
@@ -580,6 +749,7 @@ final class DockerClientTests: XCTestCase {
         XCTAssertTrue(FixtureProtocol.releaseNext())
         try await waitForRequests(3)
         XCTAssertEqual(state.dockerActivity?.phase, .writing)
+        XCTAssertNil(state.beginDockerUpdateCheck())
         XCTAssertNil(state.beginDockerAction(confirmation))
         state.selectDockerContainer(nil)
         let concurrent = Task { await state.refreshDocker() }
@@ -621,10 +791,15 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(FixtureProtocol.requests.count, 4)
     }
 
+    private var checkAcknowledgment: FixtureProtocol.Reply {
+        .init(200, #"{"data":{"refreshDockerDigests":true}}"#)
+    }
+
     private func actionState(with replies: [FixtureProtocol.Reply]) -> FunraidState {
         let client = client(with: replies)
         let state = FunraidState(dockerReader: { try await client.dockerContainers(for: $0) },
-                                 dockerWriter: { try await client.performDockerAction($0, id: $1, for: $2) })
+                                 dockerWriter: { try await client.performDockerAction($0, id: $1, for: $2) },
+                                 dockerChecker: { try await client.checkDockerUpdates(for: $0) })
         state.setProfile(profile, reading: nil)
         return state
     }

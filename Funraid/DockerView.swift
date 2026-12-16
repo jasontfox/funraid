@@ -20,6 +20,10 @@ struct DockerView: View {
                 .listRowBackground(Color.mochaSurface)
             }
 
+            if state.dockerReading?.containers.isEmpty == false || state.dockerUpdateCheckStatus != nil {
+                updateCheckSection
+            }
+
             if let reading = state.dockerReading {
                 Section {
                     if reading.isPartial {
@@ -105,6 +109,47 @@ struct DockerView: View {
                 }
             }
         }
+    }
+
+    private var updateCheckSection: some View {
+        Section {
+            if state.dockerUpdateCheckStatus == .checking {
+                ProgressView("Checking for updates…")
+            } else if state.dockerReading?.containers.isEmpty == false {
+                Button {
+                    state.beginDockerUpdateCheck()
+                } label: {
+                    Text("Check for Updates")
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .disabled(!state.canCheckDockerUpdates)
+            }
+
+            switch state.dockerUpdateCheckStatus {
+            case .finished:
+                Text("Update check finished")
+            case .reloadFailed:
+                Text("Update check finished, but Docker status couldn’t be reloaded")
+            case .rejectedKey:
+                Text("Unraid rejected the saved API key")
+                Button("Connection Settings") { editingConnection = true }
+            case .failed(.writePermissionRequired):
+                Text("Docker write permission is required to check for updates.")
+                Text(dockerGrantInstructions(write: true))
+                    .font(.footnote)
+                Button("Connection Settings") { editingConnection = true }
+            case .failed(.unavailable):
+                Text("Check for updates in the Docker page of the Unraid WebGUI")
+            case .failed(.serverFailure):
+                Text("Unraid couldn’t complete the update check")
+            case .failed(.unconfirmed):
+                Text("The update check may still be running on Unraid. Wait before trying again.")
+            case .checking, nil:
+                EmptyView()
+            }
+        }
+        .listRowBackground(Color.mochaSurface)
     }
 
     private func errorSection(_ error: any Error) -> some View {
@@ -330,7 +375,8 @@ private struct DockerDetailView: View {
                     prompt = .updateCheck(container)
                     showingConfirmation = true
                 }
-                    .disabled(state.dockerError != nil || state.isLoadingDocker || state.dockerActivity?.phase.isPending == true)
+                    .disabled(state.dockerError != nil || state.isLoadingDocker ||
+                              state.dockerUpdateCheckStatus == .checking || state.dockerActivity?.phase.isPending == true)
             }
         } else if container.update != .current {
             Text(updateUnavailable(for: container))
