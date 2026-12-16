@@ -1,0 +1,192 @@
+#!/bin/bash
+set -euo pipefail
+umask 077
+
+work_dir="${RUNNER_TEMP:?}/funraid-testflight"
+keychain="$work_dir/signing.keychain-db"
+profile_dir="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+archive="$work_dir/Funraid.xcarchive"
+bundle_id=io.github.jasontfox.funraid
+team_id=VKUX7MVU67
+
+fail() {
+    echo "::error::$*" >&2
+    exit 1
+}
+
+run_private() {
+    local stage="$1"
+    shift
+    local status codes
+    "$@" >"$work_dir/$stage.log" 2>&1 && return 0
+    status=$?
+    codes="$(grep -Eo 'ITMS-[0-9]{5}' "$work_dir/$stage.log" | sort -u | paste -sd, - || true)"
+    fail "$stage failed (exit $status)${codes:+ with App Store Connect codes $codes}."
+}
+
+prepare() {
+    : "${TESTFLIGHT_CERTIFICATE_BASE64:?Missing distribution certificate}"
+    : "${TESTFLIGHT_CERTIFICATE_PASSWORD:?Missing certificate password}"
+    : "${TESTFLIGHT_PROFILE_BASE64:?Missing App Store provisioning profile}"
+
+    mkdir "$work_dir"
+    printf '%s' "$TESTFLIGHT_CERTIFICATE_BASE64" | base64 -D > "$work_dir/signing.p12"
+    printf '%s' "$TESTFLIGHT_PROFILE_BASE64" | base64 -D > "$work_dir/profile.mobileprovision"
+
+    local password
+    password="$(openssl rand -hex 32)"
+    run_private keychain-create security create-keychain -p "$password" "$keychain"
+    run_private keychain-unlock security unlock-keychain -p "$password" "$keychain"
+    run_private keychain-settings security set-keychain-settings -lut 3600 "$keychain"
+    run_private keychain-import security import "$work_dir/signing.p12" -k "$keychain" -f pkcs12 \
+        -P "$TESTFLIGHT_CERTIFICATE_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+    rm "$work_dir/signing.p12"
+    run_private keychain-partition security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain"
+    run_private keychain-search security list-keychains -d user -s "$keychain"
+    run_private profile-decode security cms -D -i "$work_dir/profile.mobileprovision" -o "$work_dir/profile.plist"
+    run_private identity security find-identity -v -p codesigning "$keychain"
+
+    python3 - "$work_dir" "$bundle_id" "$team_id" <<'PY'
+import hashlib
+import plistlib
+import re
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID
+
+work, bundle, team = Path(sys.argv[1]), *sys.argv[2:]
+profile = plistlib.loads((work / "profile.plist").read_bytes())
+entitlements = profile["Entitlements"]
+if (
+    profile["TeamIdentifier"] != [team]
+    or entitlements["application-identifier"] != f"{team}.{bundle}"
+    or entitlements["com.apple.developer.team-identifier"] != team
+    or entitlements.get("get-task-allow", False)
+    or not entitlements.get("beta-reports-active", False)
+    or "ProvisionedDevices" in profile
+    or profile.get("ProvisionsAllDevices", False)
+    or profile["ExpirationDate"] <= datetime.now(timezone.utc).replace(tzinfo=None)
+):
+    sys.exit("Expected a current App Store distribution profile for Funraid and its Apple team.")
+
+identities = re.findall(
+    rf'(?m)^\s*\d+\) ([0-9A-F]{{40}}) "Apple Distribution: [^"\n]+ \({team}\)"$',
+    (work / "identity.log").read_text(),
+)
+profile_certificates = {
+    hashlib.sha1(certificate).hexdigest().upper() for certificate in profile["DeveloperCertificates"]
+}
+matching = set(identities) & profile_certificates
+if len(matching) != 1:
+    sys.exit("Expected one valid Apple Distribution identity for the team that matches the profile.")
+
+uuid = str(UUID(profile["UUID"])).upper()
+(work / "profile-uuid").write_text(uuid)
+(work / "certificate-sha1").write_text(matching.pop())
+PY
+
+    mkdir -p "$profile_dir"
+    cp "$work_dir/profile.mobileprovision" "$profile_dir/$(cat "$work_dir/profile-uuid").mobileprovision"
+}
+
+verify_app() {
+    local app="$1" expected_version="$2" expected_build="$3" profile_uuid="$4" fingerprint="$5"
+    local plist="$app/Info.plist"
+    [[ "$(plutil -extract CFBundleIdentifier raw "$plist")" == "$bundle_id" ]] ||
+        fail "Unexpected app bundle identifier."
+    [[ "$(plutil -extract CFBundleShortVersionString raw "$plist")" == "$expected_version" ]] ||
+        fail "Unexpected app marketing version."
+    [[ "$(plutil -extract CFBundleVersion raw "$plist")" == "$expected_build" ]] ||
+        fail "Unexpected app build number."
+    [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$plist")" == false ]] ||
+        fail "Unexpected app export compliance declaration."
+
+    run_private verify-signature codesign --verify --deep --strict "$app"
+    run_private extract-certificate codesign -d --extract-certificates="$work_dir/codesign-" "$app"
+    [[ "$(shasum -a 1 "$work_dir/codesign-0" | awk '{print toupper($1)}')" == "$fingerprint" ]] ||
+        fail "The app was signed with an unexpected certificate."
+    run_private verify-profile security cms -D -i "$app/embedded.mobileprovision" -o "$work_dir/embedded.plist"
+    [[ "$(plutil -extract UUID raw "$work_dir/embedded.plist")" == "$profile_uuid" ]] ||
+        fail "The app contains an unexpected provisioning profile."
+}
+
+build_archive() {
+    local profile_uuid fingerprint build version
+    profile_uuid="$(cat "$work_dir/profile-uuid")"
+    fingerprint="$(cat "$work_dir/certificate-sha1")"
+    build="$((1000 + GITHUB_RUN_NUMBER))"
+    local project=(-project Funraid.xcodeproj -scheme Funraid -configuration Release -destination 'generic/platform=iOS')
+
+    xcodebuild "${project[@]}" -showBuildSettings -json > "$work_dir/build-settings.json" \
+        2> "$work_dir/build-settings.log" || fail "Could not read Xcode build settings."
+    version="$(python3 - "$work_dir/build-settings.json" <<'PYTHON'
+import json
+import sys
+
+with open(sys.argv[1]) as settings:
+    funraid = next(target for target in json.load(settings) if target["target"] == "Funraid")
+    print(funraid["buildSettings"]["MARKETING_VERSION"])
+PYTHON
+    )"
+    run_private archive xcodebuild "${project[@]}" -archivePath "$archive" \
+        -derivedDataPath "$work_dir/DerivedData" archive \
+        "CURRENT_PROJECT_VERSION=$build" "DEVELOPMENT_TEAM=$team_id" CODE_SIGN_STYLE=Manual \
+        "CODE_SIGN_IDENTITY=$fingerprint" "PROVISIONING_PROFILE_SPECIFIER=$profile_uuid"
+    verify_app "$archive/Products/Applications/Funraid.app" "$version" "$build" "$profile_uuid" "$fingerprint"
+
+    python3 - "$work_dir" "$bundle_id" "$team_id" "$profile_uuid" "$fingerprint" <<'PY'
+import plistlib
+import sys
+from pathlib import Path
+
+work, bundle, team, profile, certificate = Path(sys.argv[1]), *sys.argv[2:]
+with (work / "upload.plist").open("wb") as options:
+    plistlib.dump({
+        "destination": "upload",
+        "method": "app-store-connect",
+        "signingStyle": "manual",
+        "signingCertificate": certificate,
+        "teamID": team,
+        "provisioningProfiles": {bundle: profile},
+        "manageAppVersionAndBuildNumber": False,
+        "testFlightInternalTestingOnly": True,
+    }, options)
+PY
+
+    echo "Verified Funraid $version ($build) for internal TestFlight."
+}
+
+upload() {
+    : "${APP_STORE_CONNECT_KEY_BASE64:?Missing App Store Connect API key}"
+    : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
+    : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer ID}"
+    [[ "$APP_STORE_CONNECT_KEY_ID" =~ ^[A-Z0-9]+$ ]] || fail "Invalid App Store Connect key ID."
+    api_key="$work_dir/AuthKey_${APP_STORE_CONNECT_KEY_ID}.p8"
+    trap 'rm -f -- "$api_key"' EXIT
+    printf '%s' "$APP_STORE_CONNECT_KEY_BASE64" | base64 -D > "$api_key"
+
+    run_private upload xcodebuild -exportArchive -archivePath "$archive" \
+        -exportOptionsPlist "$work_dir/upload.plist" -exportPath "$work_dir/upload" \
+        -allowProvisioningUpdates -authenticationKeyPath "$api_key" \
+        -authenticationKeyID "$APP_STORE_CONNECT_KEY_ID" -authenticationKeyIssuerID "$APP_STORE_CONNECT_ISSUER_ID"
+    echo "Uploaded Funraid to App Store Connect for internal TestFlight processing."
+}
+
+cleanup() {
+    if [[ -s "$work_dir/profile-uuid" ]]; then
+        rm -f -- "$profile_dir/$(cat "$work_dir/profile-uuid").mobileprovision"
+    fi
+    if [[ -f "$keychain" ]]; then
+        security delete-keychain "$keychain" >/dev/null 2>&1 || true
+    fi
+    rm -rf -- "$work_dir"
+}
+
+case "${1:-}" in
+    prepare) prepare ;;
+    archive) build_archive ;;
+    upload) upload ;;
+    cleanup) cleanup ;;
+    *) fail "Expected prepare, archive, upload, or cleanup." ;;
+esac
