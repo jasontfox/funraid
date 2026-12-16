@@ -27,7 +27,7 @@ jobs:
   test:
     name: iOS simulator tests
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
@@ -35,8 +35,9 @@ jobs:
       - name: Test Funraid on iOS 26.5
         run: |
           xcodebuild -version
+          simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
           xcodebuild test -project Funraid.xcodeproj -scheme Funraid \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro,OS=26.5' \
+            -destination "platform=iOS Simulator,id=$simulator_id" \
             CODE_SIGNING_ALLOWED=NO
 
   upload:
