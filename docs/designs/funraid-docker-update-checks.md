@@ -4,7 +4,7 @@
 
 From the full Docker inventory, let someone ask Unraid to check for newer container images on demand. Show the results in the existing Update status fields. The proposed patch is Funraid 0.21.2.
 
-The post-check inventory also updates the selected container’s detail. A true per-container trigger requires an API capability that the supported Unraid versions lack. A separate scope decision is pending about offering the server-wide trigger on the detail pane. The independent inventory slice can proceed. The existing **Update** action installs an available image.
+The post-check inventory also updates the selected container’s detail. The inventory is the only screen that starts a check. A true per-container trigger requires an API capability that the supported Unraid versions lack. The existing **Update** action installs an available image.
 
 ## Unraid contract
 
@@ -26,7 +26,7 @@ A true mutation response acknowledges the server refresh path. It cannot prove a
 
 - Use `docker.container(id)` or `docker.containerUpdateStatuses` to check for newer images. Both read status through paths that leave the tagged WebGUI digest refresh off. [Container status implementation](https://github.com/unraid/api/blob/v4.37.12/api/src/unraid-api/graph/resolvers/docker/docker-php.service.ts#L129-L142) · [Tagged WebGUI container list](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix.docker.manager/include/DockerContainers.php#L43-L47)
 - Check one image directly from the phone. The supported API provides an image reference and image ID. It lacks the installed repository digest and the registry access that Unraid uses for comparison. A server-side plugin or shell integration introduces deployment and permission requirements beyond the current API-key connection. [Tagged image digest handling](https://github.com/unraid/webgui/blob/7.4.1/emhttp/plugins/dynamix.docker.manager/include/DockerClient.php#L657-L687)
-- Run the same server-wide check from container detail. This gives the user immediate access to the selected row's result and also checks the rest of the server. Include it only if the operator accepts the broader scope. The proposed label there is **Check All for Updates**, under Update status.
+- Run the same server-wide check from container detail. The action would check the inventory from a screen focused on one container. The operator chose to keep the trigger on the inventory screen.
 
 ## Risks and mitigations
 
@@ -38,7 +38,7 @@ Use deterministic responses for success with a status transition, missing and mi
 
 ## Implementation plan
 
-Implement the independent inventory action on `feature/docker-update-checks`, based on `origin/develop` at `ac6d016`. The detail view reads the same Docker inventory and updates naturally. If the operator approves a detail trigger, reuse the same control and state under Update status and set its title to **Check All for Updates**. None of the network semantics depend on where the user taps.
+Implement the inventory action on `feature/docker-update-checks`, based on `origin/develop` at `ac6d016`. The detail view displays the selected container from the same inventory.
 
 Modify `Funraid/UnraidClient.swift`, `Funraid/FunraidApp.swift`, `Funraid/DockerReading.swift`, `Funraid/DockerView.swift`, `Funraid/DiagnosticsReport.swift`, and `FunraidTests/DockerClientTests.swift` on the feature branch. Modify `Funraid.xcodeproj/project.pbxproj` when cutting the release branch. The design and review notes are the only new tracked files.
 
@@ -48,7 +48,7 @@ Modify `Funraid/UnraidClient.swift`, `Funraid/FunraidApp.swift`, `Funraid/Docker
 The result row displays **Update check finished** after readback. If readback fails, show **Update check finished, but Docker status couldn’t be reloaded** and use the existing toolbar refresh or pull to refresh to retry the read. For an unavailable mutation, show **Check for updates in the Docker page of the Unraid WebGUI**. For a rejected key or missing write grant, use the existing key rejection or permission copy and **Connection Settings**. For a false response, show **Unraid couldn’t complete the update check**. For an unconfirmed response, show **The update check may still be running on Unraid. Wait before trying again.** Keep ordinary refresh available to read the current cache.
 
 4. Extend `FunraidTests/DockerClientTests.swift` and use the existing request fixtures for the exact request and timeout, true/false, exact unsupported field, denied and rejected keys, malformed and timeout responses. Check that one mutation causes one post-check load, a failed acknowledgement causes none, and a failed load keeps the previous reading. Verify concurrent taps, a stale action confirmation, a read begun during server work, and profile changes during server or readback work. Use the same synthetic responses to exercise an actual HTTPS mock. Copy `scripts/unraid-api-mock.py` and its Python modules from the local `feature/unraid-api-mock` branch into the job’s temporary directory. Store the synthetic check scenario and HTTPS material there as well. Match the exact named mutation from step 1 with no variables. For success, load inventory with one current test container, respond true to the mutation, then return the same ID and image ID with `isUpdateAvailable: true`. For denial, respond with HTTP 200 and a `FORBIDDEN` error at the mutation field. Expect the initial inventory and one mutation with no automatic readback for that case. Keep the mock branch changes out of this patch.
-5. Run DockerClientTests first, then the full Funraid XCTest scheme on iOS 26.5 and 27.2 or the nearest installed equivalents. Build an unsigned Release for generic iOS. Run those commands over direct SSH to the Mac. Exercise the UI with the HTTPS mock and verify the active server contract against `funraid-dev` with Docker read/write on a disposable configuration that has at least one test container. Confirm ordinary refresh does not call the mutation and the check does not install an image. Capture outcomes, exit status and any unverified checks. Prepare 0.21.2 build 27 through the feature PR and release branch. Set the release version and build in `Funraid.xcodeproj/project.pbxproj` on the release branch. Verify the versioned tree before integration to `main` and publication. Live checks use only the dev VM.
+5. Run DockerClientTests first, then the full Funraid XCTest scheme on iOS 26.5 and 27.2 or the nearest installed equivalents. Build an unsigned Release for generic iOS. Run those commands over direct SSH to the Mac. Exercise the UI with the HTTPS mock and verify the active server contract against `funraid-dev` with Docker read/write on a disposable configuration that has at least one test container. Confirm ordinary refresh does not call the mutation and the check does not install an image. Capture outcomes, exit status and any unverified checks. Prepare 0.21.2 build 27 through the feature PR and release branch. Set the release version and build in `Funraid.xcodeproj/project.pbxproj` on the release branch. Verify the versioned tree before integration to `main` and publication. Use only the dev VM for live checks. The operator waived that check for v0.21.2 because the VM is down.
 
 ## Verification results
 
@@ -56,6 +56,9 @@ The result row displays **Update check finished** after readback. If readback fa
 | --- | --- |
 | Linux Swift 6.2.4 | Parsed the app and test sources. The six new Docker XCTest methods passed in a Linux harness, including ten repeat runs. The harness used the production transport and state with Linux-compatible URLProtocol fixtures and stubs for Keychain and icons. A separate smoke test checked the exact mutation, readback and retry behavior. |
 | Unraid API mock | Verified exact request matching over trusted loopback HTTPS. Success matched inventory → check → inventory, with the same ID and image and a changed update status. Permission denial matched inventory → check. The test client rejected the untrusted test certificate. This was a wire check without the iOS app. |
-| iOS and `funraid-dev` | The Mac SSH alias returned **No route to host** and `funraid-dev` did not resolve from the coordinating environment. Xcode, simulator UI, and dev-server checks are pending. |
+| Apple XCTest | Xcode 27.3 (27C47) tested app commit `aa68dd5` over direct MacBook SSH. The 35 focused Docker tests passed on iOS 26.5. The full suite passed all 206 tests on iOS 26.5 (23F77) and iOS 27.2 (24B8117). Each run exited 0. |
+| iOS simulator and HTTPS mock | A temporary XCUITest on iOS 27.2 passed against a trusted loopback fixture. It saved a profile through normal onboarding, found the check action in inventory only, and observed **Needs Update** in both inventory and detail after the check. A denied check displayed Docker write-permission guidance and preserved the result. The trace showed one check and one readback on success and no automatic readback on denial. |
+| Unsigned iOS Release | Xcode built the generic iOS Release from app commit `aa68dd5`. A candidate build using version overrides produced `0.21.2` and build `27` in the app’s Info.plist. |
+| `funraid-dev` | The operator waived the dev-server check for v0.21.2 because the VM is down. |
 
-The feature branch includes the inventory action and the selected container’s shared readback. The decision about a separate server-wide trigger on the detail screen is open. Version 0.21.2 remains pending simulator, build and dev-server verification.
+The operator approved the inventory-only scope.
