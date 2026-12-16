@@ -122,7 +122,13 @@ matching = set(identities) & profile_certificates
 if len(matching) != 1:
     sys.exit("Expected one valid Apple Distribution identity for the team that matches the profile.")
 
-uuid = str(UUID(profile["UUID"])).upper()
+uuid = profile.get("UUID")
+if not isinstance(uuid, str):
+    sys.exit("Expected a valid provisioning profile UUID.")
+try:
+    uuid = str(UUID(uuid)).upper()
+except ValueError:
+    sys.exit("Expected a valid provisioning profile UUID.")
 name = profile.get("Name")
 if not isinstance(name, str) or not name.strip() or not name.isprintable():
     sys.exit("Expected a valid provisioning profile name.")
@@ -166,8 +172,49 @@ verify_app() {
     [[ "$(shasum -a 1 "$work_dir/codesign-0" | awk '{print toupper($1)}')" == "$fingerprint" ]] ||
         fail "The app was signed with an unexpected certificate."
     run_private verify-profile security cms -D -i "$app/embedded.mobileprovision" -o "$work_dir/embedded.plist"
-    [[ "$(plutil -extract UUID raw "$work_dir/embedded.plist")" == "$profile_uuid" ]] ||
-        fail "The app contains an unexpected provisioning profile."
+    python3 - "$work_dir" "$profile_uuid" "$fingerprint" "$bundle_id" "$team_id" <<'PY'
+import hashlib
+import plistlib
+import sys
+from pathlib import Path
+from uuid import UUID
+from xml.parsers.expat import ExpatError
+
+work, expected_uuid, fingerprint, bundle, team = Path(sys.argv[1]), *sys.argv[2:]
+try:
+    embedded = plistlib.loads((work / "embedded.plist").read_bytes())
+except (OSError, ValueError, TypeError, OverflowError, ExpatError):
+    sys.exit("::error::Could not read the embedded provisioning profile plist.")
+
+embedded_uuid = embedded.get("UUID") if isinstance(embedded, dict) else None
+if not isinstance(embedded_uuid, str):
+    sys.exit("::error::The embedded provisioning profile has a missing or invalid UUID.")
+try:
+    embedded_uuid = UUID(embedded_uuid)
+except ValueError:
+    sys.exit("::error::The embedded provisioning profile has a missing or invalid UUID.")
+try:
+    expected_uuid = UUID(expected_uuid)
+except ValueError:
+    sys.exit("::error::The expected provisioning profile has an invalid UUID.")
+
+if embedded_uuid != expected_uuid:
+    entitlements = embedded.get("Entitlements")
+    certificates = embedded.get("DeveloperCertificates")
+    matches = {
+        "profile name": embedded.get("Name") == (work / "profile-name").read_text(),
+        "team": embedded.get("TeamIdentifier") == [team],
+        "app identifier": isinstance(entitlements, dict)
+        and entitlements.get("application-identifier") == f"{team}.{bundle}",
+        "signing certificate association": isinstance(certificates, list)
+        and any(
+            isinstance(certificate, bytes) and hashlib.sha1(certificate).hexdigest().upper() == fingerprint
+            for certificate in certificates
+        ),
+    }
+    details = ", ".join(f"{field} {'matches' if match else 'differs'}" for field, match in matches.items())
+    sys.exit(f"::error::The app contains an unexpected provisioning profile UUID ({details}).")
+PY
 }
 
 build_archive() {
