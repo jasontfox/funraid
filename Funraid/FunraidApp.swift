@@ -35,6 +35,9 @@ final class FunraidState {
     private let docker: FeatureLoad<DockerReading>
     private let dockerWriter: @Sendable (DockerAction, String, ServerProfile) async throws -> DockerAcknowledgment
     private var dockerActionTask: Task<Void, Never>?
+    private let dockerChecker: @Sendable (ServerProfile) async throws -> Void
+    private var dockerUpdateCheckTask: Task<Void, Never>?
+    private(set) var dockerUpdateCheckStatus: DockerUpdateCheckStatus?
     private var uncheckedDockerUpdates: [DockerUpdateRecovery] = []
     private var dockerReplacementName: String?
     private(set) var selectedDockerID: String?
@@ -97,6 +100,7 @@ final class FunraidState {
         virtualMachinesReader: (@Sendable (ServerProfile) async throws -> VirtualMachinesReading)? = nil,
         dockerReader: (@Sendable (ServerProfile) async throws -> DockerReading)? = nil,
         dockerWriter: (@Sendable (DockerAction, String, ServerProfile) async throws -> DockerAcknowledgment)? = nil,
+        dockerChecker: (@Sendable (ServerProfile) async throws -> Void)? = nil,
         storageDetailReader: (@Sendable (ServerProfile) async throws -> StorageDetailReading)? = nil,
         parityHistoryReader: (@Sendable (ServerProfile) async throws -> ParityHistoryReading)? = nil,
         notificationsReader: (@Sendable (ServerProfile) async throws -> NotificationsReading)? = nil,
@@ -126,6 +130,7 @@ final class FunraidState {
         self.arrayDependencies = arrayDependencies ?? ArrayManagementDependencies(client: client)
         docker = FeatureLoad(read: dockerReader ?? { try await client.dockerContainers(for: $0) })
         self.dockerWriter = dockerWriter ?? { try await client.performDockerAction($0, id: $1, for: $2) }
+        self.dockerChecker = dockerChecker ?? { try await client.checkDockerUpdates(for: $0) }
         overview = FeatureLoad(read: overviewReader ?? { try await client.serverOverview(for: $0) })
         shares = FeatureLoad(read: sharesReader ?? { try await client.shares(for: $0) })
         plugins = FeatureLoad(read: pluginsReader ?? { try await client.installedPlugins(for: $0) })
@@ -622,7 +627,49 @@ final class FunraidState {
     }
 
     func refreshDocker() async {
-        await docker.refresh(for: profile)
+        let requestedGeneration = generation
+        let fresh = await docker.refresh(for: profile)
+        if generation == requestedGeneration, let fresh, fresh == dockerReading, dockerError == nil,
+           dockerUpdateCheckStatus == .reloadFailed {
+            dockerUpdateCheckStatus = .finished
+        }
+    }
+
+    var canCheckDockerUpdates: Bool {
+        dockerReadingIsUsable && dockerReading?.containers.isEmpty == false
+    }
+
+    @discardableResult
+    func beginDockerUpdateCheck() -> Task<Void, Never>? {
+        guard canCheckDockerUpdates, let profile else { return nil }
+        let requestedGeneration = generation
+        dockerUpdateCheckStatus = .checking
+        let task = Task {
+            await runDockerUpdateCheck(for: profile, generation: requestedGeneration)
+        }
+        dockerUpdateCheckTask = task
+        return task
+    }
+
+    private func runDockerUpdateCheck(for profile: ServerProfile, generation requestedGeneration: UUID) async {
+        defer { if generation == requestedGeneration { dockerUpdateCheckTask = nil } }
+        guard generation == requestedGeneration else { return }
+        do {
+            try await dockerChecker(profile)
+        } catch {
+            guard generation == requestedGeneration else { return }
+            if error as? UnraidError == .rejectedKey {
+                dockerUpdateCheckStatus = .rejectedKey
+            } else {
+                dockerUpdateCheckStatus = .failed(error as? DockerUpdateCheckError ?? .unconfirmed)
+            }
+            recordDiagnostic(.dockerCheckUpdates, category: DiagnosticCategory.classify(error), generation: requestedGeneration)
+            return
+        }
+        guard generation == requestedGeneration else { return }
+        let fresh = await docker.refresh(for: profile, superseding: true)
+        guard generation == requestedGeneration else { return }
+        dockerUpdateCheckStatus = fresh != nil ? .finished : .reloadFailed
     }
 
     var selectedDockerContainer: DockerContainer? {
@@ -649,7 +696,8 @@ final class FunraidState {
     }
 
     private var dockerReadingIsUsable: Bool {
-        profile != nil && dockerError == nil && !isLoadingDocker && dockerActivity?.phase.isPending != true
+        profile != nil && dockerError == nil && !isLoadingDocker &&
+            dockerUpdateCheckStatus != .checking && dockerActivity?.phase.isPending != true
     }
 
     func dockerConfirmation(for action: DockerAction, container: DockerContainer) -> DockerActionConfirmation? {
@@ -661,6 +709,7 @@ final class FunraidState {
     @discardableResult
     func beginDockerAction(_ confirmation: DockerActionConfirmation) -> Task<Void, Never>? {
         guard confirmation.generation == generation,
+              dockerUpdateCheckStatus != .checking,
               dockerActivity?.phase.isPending != true, let profile else { return nil }
         let action = confirmation.action
         let container = confirmation.container
@@ -1003,6 +1052,9 @@ final class FunraidState {
         arrayRecovery = nil
         dockerActionTask?.cancel()
         dockerActionTask = nil
+        dockerUpdateCheckTask?.cancel()
+        dockerUpdateCheckTask = nil
+        dockerUpdateCheckStatus = nil
         dockerActivity = nil
         selectedDockerID = nil
         dockerReplacementName = nil

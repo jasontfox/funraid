@@ -293,6 +293,32 @@ struct UnraidClient: Sendable {
         return (response, status)
     }
 
+    func checkDockerUpdates(for profile: ServerProfile) async throws {
+        let (response, acceptsData) = try await featureResponse(
+            DockerUpdateCheckResponse.self, for: profile,
+            query: "mutation FunraidCheckDockerUpdates { refreshDockerDigests }",
+            permission: DockerUpdateCheckError.writePermissionRequired,
+            unavailable: DockerUpdateCheckError.unconfirmed,
+            dockerTimeout: .update
+        )
+        let errors = response.errors ?? []
+        if errors.contains(where: { $0.code == "UNAUTHENTICATED" }) {
+            throw UnraidError.rejectedKey
+        }
+        if errors.contains(where: { $0.deniesAccess && ($0.path == nil || $0.path == ["refreshDockerDigests"]) }) {
+            throw DockerUpdateCheckError.writePermissionRequired
+        }
+        if errors.count == 1, let error = errors.first, response.data == nil, error.path == nil,
+           error.code == nil || error.code == "GRAPHQL_VALIDATION_FAILED",
+           error.message?.hasPrefix("Cannot query field \"refreshDockerDigests\" on type \"Mutation\".") == true {
+            throw DockerUpdateCheckError.unavailable
+        }
+        guard acceptsData, errors.isEmpty, let acknowledged = response.data?.refreshDockerDigests?.value else {
+            throw DockerUpdateCheckError.unconfirmed
+        }
+        guard acknowledged else { throw DockerUpdateCheckError.serverFailure }
+    }
+
     func performDockerAction(_ action: DockerAction, id: String, for profile: ServerProfile) async throws -> DockerAcknowledgment {
         let fields = action == .update ? "id names state imageId" : "id state"
         let query = """
@@ -564,6 +590,15 @@ struct UnraidClient: Sendable {
 
     private struct NotificationActionVariables: Encodable {
         let id: String
+    }
+
+    private struct DockerUpdateCheckResponse: Decodable {
+        let data: Values?
+        let errors: [GraphQLFailure]?
+
+        struct Values: Decodable {
+            let refreshDockerDigests: Tolerant<Bool>?
+        }
     }
 
     private struct DockerActionVariables: Encodable {
