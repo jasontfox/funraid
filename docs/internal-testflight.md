@@ -1,6 +1,6 @@
 # Internal TestFlight
 
-The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, first-attempt pushes and manual runs on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes these runs without canceling an active delivery.
+The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, pushes and manual runs on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes these runs without canceling an active delivery.
 
 ## One-time setup
 
@@ -31,7 +31,11 @@ The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml)
 
 ## Run and verify
 
-Once the workflow is present on the default branch, open **Actions → Internal TestFlight → Run workflow** and select `develop`. After the job uploads the build, confirm that App Store Connect finishes processing it and the internal group sees it. Use a fresh dispatch for every delivery retry. GitHub reruns reuse the original run number and skip the upload job.
+Once the workflow is present on the default branch, open **Actions → Internal TestFlight → Run workflow** and select `develop`. After the job uploads the build, confirm that App Store Connect finishes processing it and the internal group sees it.
+
+Reruns reuse the original workflow revision, commit, and build number. A run created before the rerun check was added retains the previous behavior and skips the upload job on every rerun. On newer runs, **Re-run all jobs** can retry delivery if the original commit is still the tip of `develop` and GitHub's job history accounts for every prior attempt. An attempt qualifies if **Upload to App Store Connect** was explicitly skipped, or if no upload job steps were recorded and the upload job was skipped or acquired no runner. A complete attempt containing only the simulator test job also qualifies. [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
+The check runs before signing or upload credentials are used. If a prior upload may have started, check App Store Connect for the exact app version and build number, including builds still processing. If the build is absent and you still need to deliver it, start a fresh run on `develop` for a new build number.
 
 CI uses `1000 + github.run_number` for `CFBundleVersion`. Keep build numbers above 1000 reserved for this workflow and keep its workflow identity so GitHub continues its run number sequence. Organizer first uploaded Funraid `0.21.2 (27)`. For a manual delivery of a version already uploaded by CI, coordinate the next build number with the workflow to avoid duplicates.
 
