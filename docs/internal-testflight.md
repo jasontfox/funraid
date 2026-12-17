@@ -2,7 +2,7 @@
 
 The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, pushes and manual runs on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes these runs without canceling an active delivery.
 
-Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.3 (27C47) and the iOS 27.3 SDK. The test job uses an iPhone 17e simulator running iOS 27.2.
+Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and the iOS 27.2 SDK. The test job uses an iPhone 17e simulator running iOS 27.2. The Xcode 27.3 update is deferred until GitHub completes its runner image rollout and a fresh pull request run verifies that toolchain. [Upgrade plan](ios-27-sdk-upgrade-plan.md)
 
 ## One-time setup
 

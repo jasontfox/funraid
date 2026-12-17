@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
 
 # Serialize trusted runs before tests so their build numbers follow the delivery queue.
 concurrency:
@@ -36,10 +36,10 @@ jobs:
         run: |
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
-          grep -Fxq 'Build version 27C47' <<< "$xcode_version"
+          grep -Fxq 'Build version 27B52' <<< "$xcode_version"
           sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
           printf 'iOS SDK %s\n' "$sdk_version"
-          test "$sdk_version" = '27.3'
+          test "$sdk_version" = '27.2'
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
           xcodebuild test -project Funraid.xcodeproj -scheme Funraid \
             -destination "platform=iOS Simulator,id=$simulator_id" \
