@@ -2,6 +2,8 @@
 
 The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, pushes and manual runs on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes these runs without canceling an active delivery.
 
+Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.3 (27C47) and the iOS 27.3 SDK. The test job uses an iPhone 17e simulator running iOS 27.2.
+
 ## One-time setup
 
 1. Keep the `develop` ruleset active with pull requests required and force pushes and deletion blocked. Keep the `testflight` environment restricted to the exact branch `develop`. Store its credentials as environment secrets. [GitHub deployment environments](https://docs.github.com/en/actions/how-tos/deploy/configure-and-manage-deployments/manage-environments)

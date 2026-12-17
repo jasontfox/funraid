@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 env:
-  DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
+  DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
 
 # Serialize trusted runs before tests so their build numbers follow the delivery queue.
 concurrency:
@@ -26,15 +26,20 @@ concurrency:
 jobs:
   test:
     name: iOS simulator tests
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           persist-credentials: false
-      - name: Test Funraid on iOS 26.5
+      - name: Test Funraid on iOS 27.2
         run: |
-          xcodebuild -version
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          grep -Fxq 'Build version 27C47' <<< "$xcode_version"
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          printf 'iOS SDK %s\n' "$sdk_version"
+          test "$sdk_version" = '27.3'
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
           xcodebuild test -project Funraid.xcodeproj -scheme Funraid \
             -destination "platform=iOS Simulator,id=$simulator_id" \
@@ -52,7 +57,7 @@ jobs:
     permissions:
       actions: read
       contents: read
-    runs-on: macos-26
+    runs-on: xcode-27
     timeout-minutes: 30
     environment: testflight
     steps:

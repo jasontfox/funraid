@@ -3,10 +3,10 @@ import subprocess
 import sys
 
 
-IOS_VERSION = "26.5"
-RUNTIME_ID = "com.apple.CoreSimulator.SimRuntime.iOS-26-5"
-DEVICE_NAME = "iPhone 17 Pro"
-DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
+IOS_VERSION = "27.2"
+RUNTIME_ID = "com.apple.CoreSimulator.SimRuntime.iOS-27-2"
+DEVICE_NAME = "iPhone 17e"
+DEVICE_TYPE = "com.apple.CoreSimulator.SimDeviceType.iPhone-17e"
 
 
 def inventory():
