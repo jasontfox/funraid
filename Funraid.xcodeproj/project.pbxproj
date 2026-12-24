@@ -28,6 +28,7 @@
 		A1000000000000000000000B /* DockerReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000E /* DockerReading.swift */; };
 		A1000000000000000000000C /* DockerClientTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A2000000000000000000000F /* DockerClientTests.swift */; };
 		A1000000000000000000000D /* DockerView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000010 /* DockerView.swift */; };
+		A10000000000000000000AF0 /* ActionButtonStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000AF0 /* ActionButtonStyle.swift */; };
 		A1000000000000000000000E /* ServerOverviewReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000011 /* ServerOverviewReading.swift */; };
 		A10000000000000000000011 /* SharesReading.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000014 /* SharesReading.swift */; };
 		A1000000000000000000003E /* FunraidBranding.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000041 /* FunraidBranding.swift */; };
@@ -117,6 +118,7 @@
 		A2000000000000000000000E /* DockerReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerReading.swift; sourceTree = "<group>"; };
 		A2000000000000000000000F /* DockerClientTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerClientTests.swift; sourceTree = "<group>"; };
 		A20000000000000000000010 /* DockerView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DockerView.swift; sourceTree = "<group>"; };
+		A20000000000000000000AF0 /* ActionButtonStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActionButtonStyle.swift; sourceTree = "<group>"; };
 		A20000000000000000000011 /* ServerOverviewReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ServerOverviewReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000014 /* SharesReading.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharesReading.swift; sourceTree = "<group>"; };
 		A20000000000000000000041 /* FunraidBranding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FunraidBranding.swift; sourceTree = "<group>"; };
@@ -197,6 +199,7 @@
 				A20000000000000000000050 /* ArrayManagementReading.swift */,
 				A2000000000000000000000E /* DockerReading.swift */,
 				A20000000000000000000010 /* DockerView.swift */,
+				A20000000000000000000AF0 /* ActionButtonStyle.swift */,
 				A20000000000000000000011 /* ServerOverviewReading.swift */,
 				A20000000000000000000014 /* SharesReading.swift */,
 				A20000000000000000000041 /* FunraidBranding.swift */,
@@ -365,6 +368,7 @@
 				A10000000000000000000050 /* ArrayManagementReading.swift in Sources */,
 				A1000000000000000000000B /* DockerReading.swift in Sources */,
 				A1000000000000000000000D /* DockerView.swift in Sources */,
+				A10000000000000000000AF0 /* ActionButtonStyle.swift in Sources */,
 				A1000000000000000000000E /* ServerOverviewReading.swift in Sources */,
 				A10000000000000000000011 /* SharesReading.swift in Sources */,
 				A1000000000000000000003E /* FunraidBranding.swift in Sources */,
