@@ -42,6 +42,7 @@ final class FunraidState {
     private var dockerReplacementName: String?
     private(set) var selectedDockerID: String?
     private(set) var dockerActivity: DockerActionActivity?
+    private(set) var dockerBatch: DockerBatch?
     private let overview: FeatureLoad<ServerOverviewReading>
     private let shares: FeatureLoad<SharesReading>
     private let plugins: FeatureLoad<PluginsReading>
@@ -627,12 +628,78 @@ final class FunraidState {
     }
 
     func refreshDocker() async {
+        guard dockerBatch?.phase.isRunning != true else { return }
         let requestedGeneration = generation
         let fresh = await docker.refresh(for: profile)
         if generation == requestedGeneration, let fresh, fresh == dockerReading, dockerError == nil,
            dockerUpdateCheckStatus == .reloadFailed {
             dockerUpdateCheckStatus = .finished
         }
+    }
+
+    var dockerBatchPreview: DockerBatch? {
+        guard let reading = dockerReading else { return nil }
+        return DockerBatch(generation: generation, snapshot: reading, needsCheck: dockerUpdateNeedsCheck)
+    }
+
+    var canReviewDockerBatch: Bool {
+        dockerReadingIsUsable && selectedDockerID == nil && dockerActivity?.action != .update
+            && dockerBatchPreview?.targets.isEmpty == false
+    }
+
+    func reviewDockerBatch() {
+        guard canReviewDockerBatch else { return }
+        dockerActivity = nil
+        dockerBatch = dockerBatchPreview
+    }
+
+    @discardableResult
+    func beginDockerBatch() -> Task<Void, Never>? {
+        guard let batch = dockerBatch, batch.phase == .review else { return nil }
+        guard let profile, selectedDockerID == nil, dockerIsIdle, dockerBatchPreview == batch else {
+            dockerBatch?.phase = .staleReview
+            return nil
+        }
+
+        dockerBatch?.phase = .running(index: 0)
+        let task = Task {
+            defer { if generation == batch.generation { dockerActionTask = nil } }
+            await runDockerBatch(batch, profile: profile)
+        }
+        dockerActionTask = task
+        return Task { await task.value }
+    }
+
+    func dismissDockerBatch() {
+        guard dockerBatch?.phase.isRunning != true else { return }
+        dockerBatch = nil
+    }
+
+    private func runDockerBatch(_ batch: DockerBatch, profile: ServerProfile) async {
+        for (index, target) in batch.targets.enumerated() {
+            guard generation == batch.generation else { return }
+            dockerBatch?.phase = .running(index: index)
+            dockerActivity = DockerActionActivity(action: .update, container: target, phase: .checkingContainer)
+            let confirmation = DockerActionConfirmation(action: .update, generation: batch.generation,
+                                                        snapshot: batch.snapshot, container: target)
+            await runDockerAction(confirmation, profile: profile, isBatch: true)
+            guard generation == batch.generation else { return }
+            let outcome = DockerBatch.terminalOutcome(for: target, phase: dockerActivity?.phase)
+            if let recovery = outcome.recovery {
+                uncheckedDockerUpdates.append(recovery)
+                recordDockerResult(.update, result: outcome.result, generation: batch.generation)
+            }
+            dockerBatch?.outcomes.append(outcome.result)
+            dockerActivity = nil
+            switch outcome.result {
+            case .confirmed, .changedBeforeDispatch:
+                continue
+            default:
+                dockerBatch?.phase = .finished
+                return
+            }
+        }
+        dockerBatch?.phase = .finished
     }
 
     var canCheckDockerUpdates: Bool {
@@ -696,6 +763,10 @@ final class FunraidState {
     }
 
     private var dockerReadingIsUsable: Bool {
+        dockerBatch == nil && dockerIsIdle
+    }
+
+    private var dockerIsIdle: Bool {
         profile != nil && dockerError == nil && !isLoadingDocker &&
             dockerUpdateCheckStatus != .checking && dockerActivity?.phase.isPending != true
     }
@@ -708,7 +779,7 @@ final class FunraidState {
 
     @discardableResult
     func beginDockerAction(_ confirmation: DockerActionConfirmation) -> Task<Void, Never>? {
-        guard confirmation.generation == generation,
+        guard confirmation.generation == generation, dockerBatch == nil,
               dockerUpdateCheckStatus != .checking,
               dockerActivity?.phase.isPending != true, let profile else { return nil }
         let action = confirmation.action
@@ -720,6 +791,7 @@ final class FunraidState {
         }
         dockerActivity = DockerActionActivity(action: action, container: container, phase: .checkingContainer)
         let task = Task {
+            defer { if generation == confirmation.generation { dockerActionTask = nil } }
             await runDockerAction(confirmation, profile: profile)
         }
         dockerActionTask = task
@@ -730,11 +802,13 @@ final class FunraidState {
         if dockerActivity?.phase.isPending == false { dockerActivity = nil }
     }
 
-    private func runDockerAction(_ confirmation: DockerActionConfirmation, profile: ServerProfile) async {
+    private func runDockerAction(
+        _ confirmation: DockerActionConfirmation, profile: ServerProfile, isBatch: Bool = false
+    ) async {
         let action = confirmation.action
         let container = confirmation.container
         let requestedGeneration = confirmation.generation
-        defer { if generation == requestedGeneration { dockerActionTask = nil } }
+        guard generation == requestedGeneration else { return }
 
         var preflightFailure: DiagnosticCategory?
         let preflight = await docker.refresh(for: profile, superseding: true, recordDiagnosticRead: false) {
@@ -755,7 +829,9 @@ final class FunraidState {
             return
         }
         guard let target = preflight.containers.first(where: { $0.id == container.id }),
-              action.canDispatch(to: target, confirmed: container) else {
+              action.canDispatch(to: target, confirmed: container),
+              action != .update || !dockerUpdateNeedsCheck(target),
+              !isBatch || DockerBatch.exclusionReason(for: target, needsCheck: false) == nil else {
             dockerActivity?.phase = .result(.changedBeforeDispatch)
             return
         }
@@ -1055,6 +1131,7 @@ final class FunraidState {
         dockerUpdateCheckTask?.cancel()
         dockerUpdateCheckTask = nil
         dockerUpdateCheckStatus = nil
+        dockerBatch = nil
         dockerActivity = nil
         selectedDockerID = nil
         dockerReplacementName = nil

@@ -6,6 +6,84 @@ struct DockerReading: Equatable, Sendable {
     let fetchedAt: Date
 }
 
+struct DockerBatch: Equatable {
+    struct Exclusion: Equatable {
+        let container: DockerContainer
+        let reason: String
+    }
+
+    enum Phase: Equatable {
+        case review
+        case running(index: Int)
+        case staleReview
+        case finished
+
+        var isRunning: Bool {
+            if case .running = self { return true }
+            return false
+        }
+    }
+
+    let generation: UUID
+    let snapshot: DockerReading
+    let targets: [DockerContainer]
+    let exclusions: [Exclusion]
+    var phase: Phase = .review
+    var outcomes: [DockerActionActivity.Result] = []
+
+    var totalCount: Int { targets.count + exclusions.count }
+    var blockedCount: Int { exclusions.count }
+
+    init?(generation: UUID, snapshot: DockerReading, needsCheck: (DockerContainer) -> Bool) {
+        var targets: [DockerContainer] = []
+        var exclusions: [Exclusion] = []
+        var seenIDs: Set<String> = []
+        for container in snapshot.containers {
+            guard seenIDs.insert(container.id).inserted, container.update == .available else { continue }
+            if let reason = Self.exclusionReason(for: container, needsCheck: needsCheck(container)) {
+                exclusions.append(Exclusion(container: container, reason: reason))
+            } else {
+                targets.append(container)
+            }
+        }
+        guard !targets.isEmpty || !exclusions.isEmpty else { return nil }
+        self.generation = generation
+        self.snapshot = snapshot
+        self.targets = targets
+        self.exclusions = exclusions
+    }
+
+    func displayName(for container: DockerContainer) -> String {
+        let hasDuplicateName = targets.contains { $0.id != container.id && $0.name == container.name }
+            || exclusions.contains { $0.container.id != container.id && $0.container.name == container.name }
+        return hasDuplicateName ? "\(container.name) (\(container.id))" : container.name
+    }
+
+    static func exclusionReason(for container: DockerContainer, needsCheck: Bool) -> String? {
+        if needsCheck { return "Verify in WebGUI" }
+        if container.state == .paused { return "Paused" }
+        if container.isOrphaned == true { return "Orphaned" }
+        guard DockerAction.update.isEligible(container), DockerContainer.nonblank(container.id) != nil,
+              DockerContainer.nonblank(container.primaryName) != nil,
+              DockerContainer.nonblank(container.imageID) != nil else { return "Incomplete details" }
+        return nil
+    }
+
+    static func terminalOutcome(
+        for target: DockerContainer, phase: DockerActionActivity.Phase?
+    ) -> (result: DockerActionActivity.Result, recovery: DockerUpdateRecovery?) {
+        switch phase {
+        case .result(let result):
+            return (result, nil)
+        case .writing, .checkingResult:
+            let recovery = target.primaryName.map { DockerUpdateRecovery(ids: [target.id], primaryName: $0) }
+            return (.unconfirmed(.refreshFailed), recovery)
+        case .checkingContainer, nil:
+            return (.preflightFailed, nil)
+        }
+    }
+}
+
 struct DockerContainer: Equatable, Identifiable, Sendable {
     enum State: String, Sendable {
         case running = "Running"
