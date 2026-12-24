@@ -41,3 +41,9 @@ Serial execution costs two inventory reads and one write per attempted update. R
 ## Acceptance checks
 
 Verify empty, single, mixed, all-blocked, partial and stale lists. Test cancellation, duplicate taps, changed targets, replacement IDs, failures midway, lost replies, profile changes and conflicting actions using mock data. Check iOS 26 and 27, long labels, VoiceOver targets and accessibility text sizes. Confirm live availability with read-only queries on the isolated funraid-dev Unraid VM. If Docker remains unavailable there, record the error and use synthetic Docker inventory and mutation replies from the test suite for updates. No live installations.
+
+## Verification
+
+All 44 Docker tests and all 218 tests in the full suite passed on both iOS 26.5 and iOS 27.2 simulators. The iOS 26.5 mock-server smoke test passed at standard text size and Accessibility Medium. The review showed one eligible container and a paused exclusion. Cancel sent no writes. Confirm sent exactly one update, verified the replacement, and retained the paused exclusion in the results. VoiceOver speech remains unverified.
+
+A read-only inventory query on the isolated funraid-dev VM still returned a Docker socket error. No live update was attempted.
