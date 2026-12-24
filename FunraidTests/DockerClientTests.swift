@@ -967,7 +967,7 @@ final class ActionButtonStyleTests: XCTestCase {
             .disabled(disabled)
             .dynamicTypeSize(dynamicTypeSize)
         let host = UIHostingController(rootView: button)
-        return host.sizeThatFits(in: CGSize(width: 320, height: .greatestFiniteMagnitude))
+        return host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
     }
 
     private func assertCompactSize(_ size: CGSize, file: StaticString = #filePath, line: UInt = #line) {
