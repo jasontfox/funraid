@@ -80,8 +80,10 @@ struct RemoteAccessView: View {
             }
             if permissionRequired || rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             } else {
                 Button("Retry") { Task { await load.refresh(for: state.profile) } }
+                    .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                     .disabled(load.isLoading)
             }
         }

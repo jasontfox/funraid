@@ -88,6 +88,7 @@ struct SharesView: View {
             Text("In Unraid, open Settings → Management Access → API Keys. Create a key with Shares read access (SHARE:READ_ANY) and the read permissions you already use. Enter it under New API key and tap Save connection.")
                 .font(.footnote)
             Button("Connection Settings") { editingConnection = true }
+                .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
         }
     }
 
@@ -106,8 +107,10 @@ struct SharesView: View {
                 permissionHelp
             } else if rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             } else {
                 Button("Retry") { Task { await state.refreshShares() } }
+                    .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                     .disabled(state.isLoadingShares)
             }
         }

@@ -6,6 +6,11 @@ on:
   push:
     branches: [develop]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: Annotated release tag at the selected develop commit
+        required: true
+        type: string
 
 permissions:
   contents: read
@@ -31,6 +36,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Test Funraid on iOS 27.2
         run: |
@@ -53,7 +59,7 @@ jobs:
       github.ref == 'refs/heads/develop' &&
       github.ref_protected &&
       vars.TESTFLIGHT_UPLOAD_ENABLED == 'true' &&
-      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      github.event_name == 'workflow_dispatch'
     permissions:
       actions: read
       contents: read
@@ -67,7 +73,40 @@ jobs:
           test "$GITHUB_REF" = refs/heads/develop
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
+      - name: Verify and check out release tag
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+[.][0-9]+[.][0-9]+$ ]]; then
+            echo "Expected a release tag of the form vMAJOR.MINOR.PATCH." >&2
+            exit 1
+          fi
+
+          tag_ref="refs/tags/$RELEASE_TAG"
+          if [[ "$(git cat-file -t "$tag_ref")" != tag ]]; then
+            echo "The release tag must exist and be annotated." >&2
+            exit 1
+          fi
+
+          tag_commit="$(git rev-parse --verify "$tag_ref^{commit}")"
+          if [[ "$tag_commit" != "$GITHUB_SHA" || "$tag_commit" != "$(git rev-parse HEAD)" ]]; then
+            echo "The release tag must point to the tested workflow commit." >&2
+            exit 1
+          fi
+          git checkout --detach "$tag_commit"
+
+          if ! awk -v version="${RELEASE_TAG#v};" '
+            $1 == "MARKETING_VERSION" && $2 == "=" && $3 == version && NF == 3 { matches++ }
+            $1 == "MARKETING_VERSION" { total++ }
+            END { exit !(matches == 2 && total == 2) }
+          ' Funraid.xcodeproj/project.pbxproj; then
+            echo "Both app marketing versions must match the release tag." >&2
+            exit 1
+          fi
       - name: Verify TestFlight rerun eligibility
         if: github.run_attempt != '1'
         env:

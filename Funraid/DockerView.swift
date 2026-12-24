@@ -112,18 +112,16 @@ struct DockerView: View {
     }
 
     private var updateCheckSection: some View {
-        Section {
-            if state.dockerUpdateCheckStatus == .checking {
-                ProgressView("Checking for updates…")
-            } else if state.dockerReading?.containers.isEmpty == false {
-                Button {
+        let checking = state.dockerUpdateCheckStatus == .checking
+        return Section {
+            if checking || state.dockerReading?.containers.isEmpty == false {
+                let progressLabel = "Checking for updates…"
+                Button(checking ? progressLabel : "Check for Updates") {
                     state.beginDockerUpdateCheck()
-                } label: {
-                    Text("Check for Updates")
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
                 }
-                .disabled(!state.canCheckDockerUpdates)
+                .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: checking))
+                .disabled(checking || !state.canCheckDockerUpdates)
+                .announceActionProgress(progressLabel, busy: checking)
             }
 
             switch state.dockerUpdateCheckStatus {
@@ -134,11 +132,13 @@ struct DockerView: View {
             case .rejectedKey:
                 Text("Unraid rejected the saved API key")
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             case .failed(.writePermissionRequired):
                 Text("Docker write permission is required to check for updates.")
                 Text(dockerGrantInstructions(write: true))
                     .font(.footnote)
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             case .failed(.unavailable):
                 Text("Check for updates in the Docker page of the Unraid WebGUI")
             case .failed(.serverFailure):
@@ -169,10 +169,12 @@ struct DockerView: View {
             }
             if permissionRequired || rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             } else {
                 Button("Retry") {
                     Task { await state.refreshDocker() }
                 }
+                .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                 .disabled(state.isLoadingDocker)
             }
         }
@@ -284,6 +286,7 @@ private struct DockerDetailView: View {
                     Text("Stale · Last updated \(reading.fetchedAt.formatted(.dateTime.month().day().hour().minute()))")
                         .foregroundStyle(Color.mochaWarning)
                     Button("Refresh Docker") { Task { await state.refreshDocker() } }
+                        .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                         .disabled(state.isLoadingDocker)
                 }
                 .listRowBackground(Color.mochaSurface)
@@ -304,14 +307,21 @@ private struct DockerDetailView: View {
                 .listRowBackground(Color.mochaSurface)
 
                 Section("Actions") {
-                    actions(for: container)
+                    updateActions(for: container)
+                    switch container.state {
+                    case .stopped: actionButton(.start, for: container)
+                    case .running: EmptyView()
+                    case .paused: Text("Start and Stop are unavailable while paused.").foregroundStyle(.secondary)
+                    case .unknown: Text("Start and Stop require a known container state.").foregroundStyle(.secondary)
+                    }
                     if let url = container.webUIURL {
-                        Button("Open Web UI", systemImage: "safari") {
+                        Button("Open Web UI") {
                             rejectedURL = nil
                             openURL(url) { accepted in
                                 if !accepted { rejectedURL = url }
                             }
                         }
+                        .buttonStyle(ActionButtonStyle(symbol: "safari"))
                         if rejectedURL == url {
                             Text("The system couldn’t open this Web UI link.")
                                 .foregroundStyle(Color.mochaWarning)
@@ -319,6 +329,9 @@ private struct DockerDetailView: View {
                     } else {
                         Text("Web UI unavailable")
                             .foregroundStyle(.secondary)
+                    }
+                    if container.state == .running {
+                        actionButton(.stop, for: container)
                     }
                 }
                 .listRowBackground(Color.mochaSurface)
@@ -358,14 +371,7 @@ private struct DockerDetailView: View {
     }
 
     @ViewBuilder
-    private func actions(for container: DockerContainer) -> some View {
-        switch container.state {
-        case .stopped: actionButton(.start, for: container)
-        case .running: actionButton(.stop, for: container)
-        case .paused: Text("Start and Stop are unavailable while paused.").foregroundStyle(.secondary)
-        case .unknown: Text("Start and Stop require a known container state.").foregroundStyle(.secondary)
-        }
-
+    private func updateActions(for container: DockerContainer) -> some View {
         if DockerAction.update.isEligible(container) {
             actionButton(.update, for: container)
             if state.dockerUpdateNeedsCheck(container) {
@@ -375,8 +381,9 @@ private struct DockerDetailView: View {
                     prompt = .updateCheck(container)
                     showingConfirmation = true
                 }
-                    .disabled(state.dockerError != nil || state.isLoadingDocker ||
-                              state.dockerUpdateCheckStatus == .checking || state.dockerActivity?.phase.isPending == true)
+                .buttonStyle(ActionButtonStyle(symbol: "checkmark"))
+                .disabled(state.dockerError != nil || state.isLoadingDocker ||
+                          state.dockerUpdateCheckStatus == .checking || state.dockerActivity?.phase.isPending == true)
             }
         } else if container.update != .current {
             Text(updateUnavailable(for: container))
@@ -386,7 +393,13 @@ private struct DockerDetailView: View {
 
     private func actionButton(_ action: DockerAction, for container: DockerContainer) -> some View {
         let candidate = state.dockerConfirmation(for: action, container: container)
-        return Button(action.rawValue, role: action == .stop ? .destructive : nil) {
+        let label = action == .start ? action.rawValue : "\(action.rawValue) \(container.name)"
+        let symbol = switch action {
+        case .start: "play.fill"
+        case .stop: "stop.fill"
+        case .update: "arrow.up.to.line"
+        }
+        return Button(label, role: action == .stop ? .destructive : nil) {
             guard let candidate else { return }
             if action == .start {
                 state.beginDockerAction(candidate)
@@ -395,6 +408,7 @@ private struct DockerDetailView: View {
                 showingConfirmation = true
             }
         }
+        .buttonStyle(ActionButtonStyle(symbol: symbol, primary: action == .update))
         .disabled(candidate == nil)
     }
 
@@ -476,6 +490,7 @@ private struct DockerActivityContent: View {
         if [.rejectedKey, .writePermissionRequired, .readPermissionRequired,
             .unconfirmed(.refreshRejectedKey), .unconfirmed(.refreshDenied)].contains(result) {
             Button("Connection Settings", action: openConnection)
+                .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
         }
     }
 
