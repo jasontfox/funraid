@@ -6,7 +6,9 @@ In Funraid 0.22.0 plain commands blend into status rows. Someone inspecting Dock
 
 ## What people see
 
-Keep the list check above the containers. On detail, put Update first when eligible, followed by any required WebGUI acknowledgment, Start when stopped, Open Web UI when available and Stop last when running. Include the displayed name in Update and Stop. Preserve the unavailable reasons for paused, orphaned, unknown and stale states. Leave row navigation, cached refresh, detail fields and empty states intact.
+Keep the list check above the containers. On detail, put Update first when eligible, followed by Confirm WebGUI Check when required, Start when stopped, Open Web UI when available and Stop last when running. Include the displayed name in Update and Stop. Preserve the unavailable reasons for paused, orphaned, unknown and stale states. Leave row navigation, cached refresh, detail fields and empty states intact.
+
+After an uncertain update, Update stays blocked until the owner verifies the result in Unraid’s WebGUI and acknowledges it through Confirm WebGUI Check. This acknowledgment neither checks registries nor installs an image. The separate WebGUI Array Operation link opens array management in a browser. Open Web UI opens the container’s own site.
 
 | Appearance | Commands |
 | --- | --- |
@@ -24,4 +26,4 @@ Darken the surface on press. Show a muted surface when disabled and keep existin
 
 ## Trade-offs and checks
 
-Tint alone still resembles informational text. A global style would also affect navigation and confirmations. Opt in at each command so styling cannot broaden which rows dispatch writes. Taller controls may require scrolling. Keep long labels legible and all actions reachable on a compact phone. Reuse the current data and callbacks without new requests, persisted values or access grants. A single tap must trigger only the selected command, once. Check normal and accessibility sizes, VoiceOver, disabled and busy states, permission recovery, cancel paths and unchanged Docker navigation using fixtures and both supported simulator generations. Use a read-only dev-server sanity check for the changed screens.
+Tint alone still resembles informational text. A global style would also affect navigation and confirmations. Opt in at each command so styling cannot broaden which rows dispatch writes. Taller controls may require scrolling. Keep long labels legible and all actions reachable on a compact phone. Reuse the current data and callbacks without new requests, persisted values or access grants. A single tap must trigger only the selected command, once. Check normal and accessibility sizes, VoiceOver, disabled and busy states, permission recovery, cancel paths and unchanged Docker navigation using fixtures and iOS 26 and 27 simulators. Use a read-only dev-server sanity check for the changed screens.
