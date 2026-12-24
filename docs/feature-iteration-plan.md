@@ -40,6 +40,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 
 **Diagnostics (v0.21.0, build 23).** Review app and iOS version information and recent handled failures from **Dashboard → Diagnostics** or **Report error**. The report uses fixed operation and category labels, with history kept in memory for the current connection. Compose an email to `funraid.dev@gmail.com` or copy the reviewed report and address. Sending requires a separate action in the email app. [Diagnostics design](designs/funraid-diagnostics-email.md) · [Implementation and verification](designs/funraid-diagnostics-email-implementation-plan.md)
 
+**Action buttons (planned v0.23.0, project build 29).** Apply a shared action style to Docker controls, connection, theme, array actions, diagnostics, and recovery commands. Verify the simulator scheme on iOS 26 and 27, mock requests and cancellations, Dynamic Type and VoiceOver, and read-only labels and enabled states on funraid-dev. Delivery uses an annotated tag at the verified integration commit. [Design and evidence](designs/funraid-action-buttons.md) · [Implementation and delivery plan](designs/funraid-action-buttons-implementation-plan.md)
+
 ## Iteration loop
 
 | Step | Work and completion evidence |

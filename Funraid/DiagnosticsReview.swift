@@ -129,17 +129,11 @@ struct DiagnosticsRoot: View {
         }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if state.hasDiagnosticFailures {
-                Button(action: showReview) {
-                    Text("Report error")
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 12)
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .foregroundStyle(Color.mochaAccent)
-                .background(Color.mochaSurface)
-                .accessibilityLabel("Report error")
+                Button("Report error", action: showReview)
+                    .buttonStyle(ActionButtonStyle(symbol: "exclamationmark.bubble"))
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(Color.mochaSurface)
             }
         }
         .sheet(item: $session) { session in
@@ -204,21 +198,20 @@ private struct DiagnosticReviewView: View {
 
                     VStack(alignment: .leading, spacing: 12) {
                         Button("Copy report", action: model.copyReport)
-                            .accessibilityLabel("Copy report")
+                            .buttonStyle(ActionButtonStyle(symbol: "doc.on.doc"))
                         Button("Copy address", action: model.copyAddress)
-                            .accessibilityLabel("Copy address")
+                            .buttonStyle(ActionButtonStyle(symbol: "doc.on.doc"))
                         if model.canCompose {
                             Button("Compose email") {
                                 model.compose()
                                 waitsForComposerDismissal = model.composerReport != nil
                             }
-                            .accessibilityLabel("Compose email")
+                            .buttonStyle(ActionButtonStyle(symbol: "envelope"))
                         } else {
                             Button("Open email app", action: model.openEmailApp)
-                                .accessibilityLabel("Open email app")
+                                .buttonStyle(ActionButtonStyle(symbol: "envelope"))
                         }
                     }
-                    .buttonStyle(.bordered)
 
                     if let status = model.status {
                         Text(status)

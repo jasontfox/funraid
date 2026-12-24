@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Synchronization
 import UIKit
 import XCTest
@@ -878,6 +879,113 @@ final class DockerClientTests: XCTestCase {
         let body = try XCTUnwrap(request.httpBody)
         let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         return try XCTUnwrap(packet["query"] as? String)
+    }
+}
+
+@MainActor
+final class ActionButtonStyleTests: XCTestCase {
+    func testAccessibilityLabelWrapsWithinCompactWidth() {
+        let short = measureButton("Update Plex")
+        let long = measureButton(
+            "Update Home Network Media Library and Photo Backup",
+            dynamicTypeSize: .accessibility3
+        )
+
+        assertCompactSize(short)
+        assertCompactSize(long)
+        XCTAssertGreaterThan(long.height, short.height)
+    }
+
+    func testDisabledAndBusyControlsRetainCompactTouchTargets() {
+        let disabled = measureButton("Check for Updates", disabled: true)
+        let busy = measureButton(
+            "Checking for updates…",
+            dynamicTypeSize: .accessibility3,
+            disabled: true,
+            busy: true
+        )
+
+        assertCompactSize(disabled)
+        assertCompactSize(busy)
+    }
+
+    func testCaptureActionButtonAppearance() throws {
+        try attachScreenshot("ActionButtons-Standard.png", dynamicTypeSize: .large)
+        try attachScreenshot("ActionButtons-Accessibility.png", dynamicTypeSize: .accessibility3)
+    }
+
+    private func attachScreenshot(_ name: String, dynamicTypeSize: DynamicTypeSize) throws {
+        let width: CGFloat = 320
+        let fixture = VStack(spacing: 12) {
+            Button("Update Home Network Media Library") {}
+                .buttonStyle(ActionButtonStyle(symbol: "arrow.up.to.line", primary: true))
+            Button("Open Web UI") {}
+                .buttonStyle(ActionButtonStyle(symbol: "safari"))
+            Button("Stop", role: .destructive) {}
+                .buttonStyle(ActionButtonStyle(symbol: "stop.fill"))
+            Button("Check for Updates") {}
+                .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass"))
+                .disabled(true)
+            Button("Checking for updates…") {}
+                .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: true))
+                .disabled(true)
+        }
+        .padding(16)
+        .frame(width: width)
+        .background(Color.mochaBase)
+        .environment(\.colorScheme, .dark)
+        .dynamicTypeSize(dynamicTypeSize)
+
+        let host = UIHostingController(rootView: fixture)
+        host.safeAreaRegions = []
+        let size = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let bounds = CGRect(x: 0, y: 0, width: width, height: ceil(size.height))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        // A live window draws the UIKit-backed progress indicator.
+        let window = UIWindow(windowScene: scene)
+        window.frame = bounds
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+        }
+        let pixels = try XCTUnwrap(image.cgImage)
+        let data = try XCTUnwrap(pixels.dataProvider?.data) as Data
+        XCTAssertEqual(pixels.bitsPerPixel, 32)
+        XCTAssertTrue(data.dropFirst(4).enumerated().contains { offset, component in
+            component != data[offset % 4]
+        }, "The rendered action buttons must differ from the background")
+        let png = try XCTUnwrap(image.pngData())
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func measureButton(
+        _ title: String,
+        dynamicTypeSize: DynamicTypeSize = .large,
+        disabled: Bool = false,
+        busy: Bool = false
+    ) -> CGSize {
+        let button = Button(title) {}
+            .buttonStyle(ActionButtonStyle(symbol: "arrow.up.to.line", busy: busy))
+            .disabled(disabled)
+            .dynamicTypeSize(dynamicTypeSize)
+        let host = UIHostingController(rootView: button)
+        return host.sizeThatFits(in: CGSize(width: 320, height: CGFloat.greatestFiniteMagnitude))
+    }
+
+    private func assertCompactSize(_ size: CGSize, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertLessThanOrEqual(size.width, 320, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(size.height, 48, file: file, line: line)
     }
 }
 

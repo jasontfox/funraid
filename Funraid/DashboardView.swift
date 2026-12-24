@@ -18,6 +18,7 @@ struct DashboardView: View {
                             .foregroundStyle(Color.mochaWarning)
                     }
                     Button("Retry") { Task { await state.refresh() } }
+                        .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                         .disabled(state.isRefreshing)
                 }
                 .listRowBackground(Color.mochaSurface)

@@ -73,8 +73,10 @@ struct PluginsView: View {
             }
             if permissionRequired || rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             } else {
                 Button("Retry") { Task { await state.refreshPlugins() } }
+                    .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                     .disabled(state.isLoadingPlugins)
             }
         }
