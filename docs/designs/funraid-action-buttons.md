@@ -2,7 +2,7 @@
 
 ## Why change the controls?
 
-In Funraid 0.22.0 plain commands blend into status rows. Give Check for Updates a bordered button, give Update a filled button and name the container on Stop. Use the [approved visual treatment](funraid-ui-improvements/actions.png) across the app. Update All and starting a check from detail belong to later increments. This release keeps iOS 26 support and preserves the actions, access checks and confirmations of the controls listed below.
+In Funraid 0.22.0 the Docker list shows Check for Updates as text with no button border or fill of its own. Give Check for Updates a bordered button, give Update a filled button and name the container on Stop. Use the [approved visual treatment](funraid-ui-improvements/actions.png) for the commands below. Update All and starting a check from detail belong to later increments. This release keeps iOS 26 support and preserves the actions, access checks and confirmations of the controls listed below.
 
 ## What people see
 
@@ -18,13 +18,13 @@ An uncertain update is one the app dispatched but could not verify, for example 
 | Muted red fill, red outline and label | Stop container, Remove server and destructive array commands |
 | Slate fill with light border and label | All other in-content commands including Check for Updates, Start, Confirm WebGUI Check, Open Web UI, array controls and WebGUI link, Refresh Theme, Report error, copy and email actions, Retry and recovery controls |
 
-Apply recovery buttons wherever errors appear, including dashboard, Power, notifications and Docker results. Keep destinations such as Back to Docker and ordinary navigation links native. Keep the compact branding footer links, toolbars, dialogs, sheet dismissal, swipe actions, menus and form fields native. Connection Settings in error content is an explicit recovery button. Do not add operations to read-only views.
+Apply the bordered style to existing in-content Retry, Refresh, Refresh Docker, Refresh Array Status and Connection Settings buttons in error or stale states, including Docker results. Keep destinations such as Back to Docker and ordinary navigation links native. Keep the compact branding footer links, toolbars, dialogs, sheet dismissal, swipe actions, menus and form fields native. Connection Settings in error content is an explicit recovery button. Do not add operations to read-only views.
 
 ## Interaction and accessibility
 
-Use one shared presentation for existing commands. Each gets a full-width rounded surface, leading symbol and centered semibold verb. Use a magnifying glass for the server check. Reserve balanced space for the icon. At narrow widths or large text, wrap without truncation and stack icon above text when needed. Default to 48 points tall with at least 44 points of tappable height. Keep neighboring targets separate. Preserve button roles, hints and a single spoken label including the target. Hide decorative symbols from VoiceOver.
+Use one shared presentation for the commands in the table. Each gets a full-width rounded surface, leading symbol and centered semibold verb. Use a magnifying glass for the server check. Reserve balanced space for the icon. At narrow widths or large text, wrap without truncation and stack icon above text when needed. Default to 48 points tall with at least 44 points of tappable height. Keep neighboring targets separate. Preserve button roles, hints and a single spoken label including the target. Hide decorative symbols from VoiceOver.
 
-Darken the surface on press. Show a muted surface when disabled and keep existing availability explanations. For checking, connecting and saving, retain the footprint with a spinner and spoken progress while pending. Keep existing activity sheets and result messages for operations that already use them. Leave other pending controls disabled under their existing rules. Never imply success from a tap.
+Darken the surface on press. Show a muted surface when disabled and keep existing availability explanations. For checking, connecting and saving, retain the footprint with a spinner and spoken progress while pending. Keep existing activity sheets and result messages for operations that already use them. Preserve each listed command’s existing disabled conditions. Never imply success from a tap.
 
 ## Trade-offs and checks
 
