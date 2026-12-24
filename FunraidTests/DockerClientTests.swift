@@ -792,6 +792,302 @@ final class DockerClientTests: XCTestCase {
         XCTAssertEqual(FixtureProtocol.requests.count, 4)
     }
 
+    func testBatchPreviewClassifiesAvailableRowsInOrder() async throws {
+        let first = batchRow("a", name: "//Duplicate")
+        let paused = batchRow("b", name: "//Duplicate", state: "PAUSED", orphaned: true, image: nil)
+        let orphan = batchRow("c", orphaned: true, image: nil)
+        var noName = batchRow("d")
+        noName["names"] = ["/", "/d"]
+        let noImage = batchRow("e", image: " ")
+        let unknown = batchRow("f", update: nil)
+        let current = batchRow("g", update: false)
+        let single = batchInventory([first])
+        let mixed = batchInventory(
+            [first, paused, orphan, noName, noImage, unknown, current, batchRow("a", name: "/Later")],
+            partial: true
+        )
+        let state = actionState(with: [batchInventory([]), batchInventory([unknown, current]), single, mixed])
+
+        await state.refreshDocker()
+        XCTAssertNil(state.dockerBatchPreview)
+        XCTAssertFalse(state.canReviewDockerBatch)
+        await state.refreshDocker()
+        XCTAssertNil(state.dockerBatchPreview)
+        XCTAssertFalse(state.canReviewDockerBatch)
+        await state.refreshDocker()
+        XCTAssertEqual(state.dockerBatchPreview?.targets.map(\.id), ["a"])
+        XCTAssertEqual(state.dockerBatchPreview?.totalCount, 1)
+        XCTAssertTrue(state.canReviewDockerBatch)
+        await state.refreshDocker()
+
+        let preview = try XCTUnwrap(state.dockerBatchPreview)
+        XCTAssertTrue(preview.snapshot.isPartial)
+        XCTAssertEqual(preview.targets.map(\.id), ["a"])
+        XCTAssertEqual(preview.exclusions.map(\.container.id), ["b", "c", "d", "e"])
+        XCTAssertEqual(preview.exclusions.map(\.reason), ["Paused", "Orphaned", "Incomplete details", "Incomplete details"])
+        XCTAssertEqual(preview.totalCount, 5)
+        XCTAssertEqual(preview.blockedCount, 4)
+        XCTAssertEqual(preview.targets.map(preview.displayName), ["/Duplicate (a)"])
+        XCTAssertEqual(preview.displayName(for: preview.exclusions[0].container), "/Duplicate (b)")
+        XCTAssertEqual(DockerBatch.exclusionReason(for: preview.exclusions[0].container, needsCheck: true), "Verify in WebGUI")
+
+        let noID = DockerContainer(
+            id: " ", name: "Missing ID", state: .running, update: .available, autostart: .unknown,
+            iconURL: nil, primaryName: "Missing ID", webUIURL: nil, imageID: "old", isOrphaned: false
+        )
+        XCTAssertEqual(DockerBatch.exclusionReason(for: noID, needsCheck: false), "Incomplete details")
+        try assertBatchRequests(["read", "read", "read", "read"])
+    }
+
+    func testBatchReviewCancellationAndRefreshDispatchNothing() async throws {
+        let initial = batchInventory([batchRow("a")])
+        let state = actionState(with: [initial, initial])
+        await state.refreshDocker()
+        state.reviewDockerBatch()
+        XCTAssertEqual(state.dockerBatch?.phase, .review)
+        state.dismissDockerBatch()
+        XCTAssertNil(state.dockerBatch)
+        XCTAssertNil(state.beginDockerBatch())
+
+        state.reviewDockerBatch()
+        await state.refreshDocker()
+        XCTAssertNil(state.beginDockerBatch())
+        XCTAssertEqual(state.dockerBatch?.phase, .staleReview)
+        state.dismissDockerBatch()
+        XCTAssertTrue(state.canReviewDockerBatch)
+        try assertBatchRequests(["read", "read"])
+    }
+
+    func testCancellingBatchObserverDuringPreflightStillUpdatesBothTargets() async throws {
+        try await verifyBatchObserverCancellation(holdWrite: false)
+    }
+
+    func testCancellingBatchObserverDuringWriteStillUpdatesBothTargets() async throws {
+        try await verifyBatchObserverCancellation(holdWrite: true)
+    }
+
+    private func verifyBatchObserverCancellation(holdWrite: Bool) async throws {
+        let first = batchRow("a")
+        let second = batchRow("b", state: "EXITED")
+        let firstReplacement = batchRow("new-a", name: "/a", update: false, image: "new")
+        let secondReplacement = batchRow("new-b", name: "/b", state: "EXITED", update: false, image: "new")
+        let initial = batchInventory([first, second])
+        let intermediate = batchInventory([firstReplacement, second])
+        let state = actionState(with: [
+            initial, initial, mutation(.update, id: "new-a", name: "/a"), intermediate,
+            intermediate, mutation(.update, id: "new-b", state: "EXITED", name: "/b"),
+            batchInventory([firstReplacement, secondReplacement])
+        ])
+        await state.refreshDocker()
+        var confirmations: [DockerActionConfirmation] = []
+        for (action, id) in [(DockerAction.start, "b"), (.stop, "a"), (.update, "a")] {
+            state.selectDockerContainer(id)
+            let target = try XCTUnwrap(state.selectedDockerContainer)
+            confirmations.append(try XCTUnwrap(state.dockerConfirmation(for: action, container: target)))
+        }
+        state.selectDockerContainer(nil)
+        state.reviewDockerBatch()
+
+        FixtureProtocol.holdReplies()
+        defer {
+            FixtureProtocol.resumeReplies()
+            while FixtureProtocol.releaseNext() {}
+        }
+        let observer = try XCTUnwrap(state.beginDockerBatch())
+        XCTAssertEqual(state.dockerBatch?.phase, .running(index: 0))
+        try await waitForRequests(2)
+        if holdWrite {
+            XCTAssertTrue(FixtureProtocol.releaseNext())
+            try await waitForRequests(3)
+        }
+        XCTAssertEqual(state.dockerActivity?.phase, holdWrite ? .writing : .checkingContainer)
+        XCTAssertNil(state.beginDockerBatch())
+        state.dismissDockerBatch()
+        XCTAssertEqual(state.dockerBatch?.phase, .running(index: 0))
+        await state.refreshDocker()
+        XCTAssertNil(state.beginDockerUpdateCheck())
+        for confirmation in confirmations {
+            XCTAssertNil(state.beginDockerAction(confirmation))
+        }
+        XCTAssertEqual(FixtureProtocol.requests.count, holdWrite ? 3 : 2)
+
+        observer.cancel()
+        FixtureProtocol.resumeReplies()
+        XCTAssertTrue(FixtureProtocol.releaseNext())
+        await observer.value
+        XCTAssertEqual(state.dockerBatch?.phase, .finished)
+        XCTAssertEqual(state.dockerBatch?.targets.map(\.id), ["a", "b"])
+        XCTAssertEqual(state.dockerBatch?.outcomes, [.confirmed(observedState: .running), .confirmed(observedState: .stopped)])
+        XCTAssertEqual(state.dockerReading?.containers.map(\.id), ["new-a", "new-b"])
+        XCTAssertNil(state.dockerActivity)
+        XCTAssertNil(state.selectedDockerID)
+        try assertBatchRequests(["read", "read", "update:a", "read", "read", "update:b", "read"])
+    }
+
+    func testBatchSkipsChangedTargetsAndNeverAddsNewTargets() async throws {
+        let ids = ["a-missing", "b-state", "c-name", "d-image", "e-orphaned", "f-current", "g-retained"]
+        let initial = batchInventory(ids.map { batchRow($0) })
+        let changed = [
+            batchRow("b-state", state: "EXITED"),
+            batchRow("c-name", name: "/renamed"),
+            batchRow("d-image", image: "different"),
+            batchRow("e-orphaned", orphaned: true),
+            batchRow("f-current", update: false),
+            batchRow("g-retained"),
+            batchRow("h-new")
+        ]
+        let final = Array(changed.dropLast(2)) + [
+            batchRow("g-replacement", name: "/g-retained", update: false, image: "new"), batchRow("h-new")
+        ]
+        let state = actionState(
+            with: [initial] + Array(repeating: batchInventory(changed), count: ids.count) + [
+                mutation(.update, id: "g-replacement", name: "/g-retained"), batchInventory(final)
+            ]
+        )
+        await state.refreshDocker()
+        state.reviewDockerBatch()
+        let observer = try XCTUnwrap(state.beginDockerBatch())
+        await observer.value
+
+        XCTAssertEqual(state.dockerBatch?.phase, .finished)
+        XCTAssertEqual(state.dockerBatch?.targets.map(\.id), ids)
+        XCTAssertEqual(state.dockerBatch?.outcomes, Array(repeating: .changedBeforeDispatch, count: 6) + [
+            .confirmed(observedState: .running)
+        ])
+        try assertBatchRequests(Array(repeating: "read", count: 8) + ["update:g-retained", "read"])
+    }
+
+    func testBatchStopsAfterMidRunFailureAndLeavesUntouchedSuffix() async throws {
+        let first = batchRow("a")
+        let second = batchRow("b")
+        let third = batchRow("c")
+        let replacement = batchRow("new-a", name: "/a", update: false, image: "new")
+        let mismatched = batchRow("new-b", name: "/b", image: "other")
+        let intermediate = batchInventory([replacement, second, third])
+        let mismatchedReading = batchInventory([replacement, mismatched, third])
+        let observedFailure = DockerActionActivity.Result.unconfirmed(.found(state: .running, update: .available, replacement: true))
+        let cases: [(DockerActionActivity.Result, [FixtureProtocol.Reply], [String], String?)] = [
+            (.readPermissionRequired, [.init(403, "{}")], ["read"], nil),
+            (.preflightFailed, [.init(failure: .timedOut)], ["read"], nil),
+            (.rejectedKey, [intermediate, .init(401, "{}")], ["read", "update:b"], nil),
+            (.writePermissionRequired, [intermediate, .init(403, "{}")], ["read", "update:b"], nil),
+            (observedFailure, [intermediate, .init(failure: .timedOut), mismatchedReading], ["read", "update:b", "read"], "new-b"),
+            (observedFailure, [intermediate, mutation(.update, id: "new-b", name: "/b"), mismatchedReading],
+             ["read", "update:b", "read"], "new-b"),
+            (.unconfirmed(.refreshFailed), [intermediate, mutation(.update, id: "new-b", name: "/b"), .init(failure: .timedOut)],
+             ["read", "update:b", "read"], "b")
+        ]
+
+        for (result, replies, requests, blockedID) in cases {
+            let initial = batchInventory([first, second, third])
+            let state = actionState(with: [initial, initial, mutation(.update, id: "new-a", name: "/a"), intermediate] + replies)
+            await state.refreshDocker()
+            state.reviewDockerBatch()
+            let observer = try XCTUnwrap(state.beginDockerBatch())
+            await observer.value
+
+            XCTAssertEqual(state.dockerBatch?.phase, .finished)
+            XCTAssertEqual(state.dockerBatch?.outcomes, [.confirmed(observedState: .running), result])
+            XCTAssertEqual(state.dockerBatch?.targets.dropFirst(2).map(\.id), ["c"])
+            try assertBatchRequests(["read", "read", "update:a", "read"] + requests)
+            state.dismissDockerBatch()
+            let preview = try XCTUnwrap(state.dockerBatchPreview)
+            XCTAssertEqual(preview.exclusions.map(\.container.id), blockedID.map { [$0] } ?? [])
+            XCTAssertEqual(preview.exclusions.map(\.reason), blockedID.map { _ in ["Verify in WebGUI"] } ?? [])
+            XCTAssertTrue(preview.targets.contains { $0.id == "c" })
+        }
+    }
+
+    func testBatchFallbackAfterDispatchRequiresWebGUIRecovery() throws {
+        let target = DockerContainer(
+            id: "a", name: "Name", state: .running, update: .available, autostart: .unknown,
+            iconURL: nil, primaryName: "Name", webUIURL: nil, imageID: "old", isOrphaned: false
+        )
+        for phase in [DockerActionActivity.Phase.writing, .checkingResult] {
+            let outcome = DockerBatch.terminalOutcome(for: target, phase: phase)
+            XCTAssertEqual(outcome.result, .unconfirmed(.refreshFailed))
+            let recovery = try XCTUnwrap(outcome.recovery)
+            XCTAssertEqual(recovery.ids, ["a"])
+            XCTAssertEqual(recovery.primaryName, "Name")
+        }
+    }
+
+    func testChangingProfileDuringHeldBatchPreflightDiscardsOldWork() async throws {
+        try await verifyBatchProfileSwitch(holdWrite: false)
+    }
+
+    func testChangingProfileDuringHeldBatchWriteDiscardsOldWork() async throws {
+        try await verifyBatchProfileSwitch(holdWrite: true)
+    }
+
+    private func verifyBatchProfileSwitch(holdWrite: Bool) async throws {
+        let initial = batchInventory([batchRow("a"), batchRow("b")])
+        let newInventory = batchInventory([batchRow("new-profile")])
+        var replies = [initial, initial]
+        if holdWrite { replies.append(mutation(.update, id: "new-a", name: "/a")) }
+        replies.append(newInventory)
+        let state = actionState(with: replies)
+        await state.refreshDocker()
+        state.reviewDockerBatch()
+        FixtureProtocol.holdReplies()
+        defer { FixtureProtocol.resumeReplies() }
+        let observer = try XCTUnwrap(state.beginDockerBatch())
+        try await waitForRequests(2)
+        if holdWrite {
+            XCTAssertTrue(FixtureProtocol.releaseNext())
+            try await waitForRequests(3)
+        }
+        XCTAssertEqual(state.dockerActivity?.phase, holdWrite ? .writing : .checkingContainer)
+
+        let newProfile = try ServerProfile(address: "https://secondary.example", apiKey: "secondary-test-key")
+        state.setProfile(newProfile, reading: nil)
+        FixtureProtocol.resumeReplies()
+        await state.refreshDocker()
+        await observer.value
+
+        XCTAssertNil(state.dockerActivity)
+        XCTAssertNil(state.dockerBatch)
+        XCTAssertNil(state.dockerError)
+        XCTAssertNil(state.selectedDockerID)
+        XCTAssertEqual(state.dockerReading?.containers.map(\.id), ["new-profile"])
+        try assertBatchRequests(holdWrite ? ["read", "read", "update:a", "read"] : ["read", "read", "read"])
+        XCTAssertEqual(FixtureProtocol.requests.last?.url, newProfile.graphQLEndpoint)
+    }
+
+    private func batchRow(
+        _ id: String, name: String? = nil, state: String = "RUNNING", update: Bool? = true,
+        orphaned: Bool = false, image: String? = "old"
+    ) -> [String: Any] {
+        var row: [String: Any] = ["id": id, "names": [name ?? "/\(id)"], "state": state, "isOrphaned": orphaned]
+        row["isUpdateAvailable"] = update
+        row["imageId"] = image
+        return row
+    }
+
+    private func batchInventory(_ rows: [[String: Any]], partial: Bool = false) -> FixtureProtocol.Reply {
+        var payload: [String: Any] = ["data": ["docker": ["containers": rows]]]
+        if partial { payload["errors"] = [["path": ["docker", "containers", rows.count, "id"]]] }
+        let data = try! JSONSerialization.data(withJSONObject: payload)
+        return .init(200, data)
+    }
+
+    private func assertBatchRequests(
+        _ expected: [String], file: StaticString = #filePath, line: UInt = #line
+    ) throws {
+        let requests = try FixtureProtocol.requests.map { request in
+            let operation = try query(request)
+            if operation.contains("query FunraidDockerContainers") { return "read" }
+            if operation.contains("mutation FunraidUpdateDockerContainer") {
+                let body = try XCTUnwrap(request.httpBody)
+                let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
+                let id = try XCTUnwrap((packet["variables"] as? [String: String])?["id"])
+                return "update:\(id)"
+            }
+            return operation
+        }
+        XCTAssertEqual(requests, expected, file: file, line: line)
+    }
+
     private var checkAcknowledgment: FixtureProtocol.Reply {
         .init(200, #"{"data":{"refreshDockerDigests":true}}"#)
     }
