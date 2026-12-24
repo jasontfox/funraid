@@ -52,6 +52,7 @@ struct ActionButtonStyle: ButtonStyle {
                         icon
                         configuration.label
                             .fixedSize(horizontal: true, vertical: true)
+                            .frame(maxWidth: .infinity)
                         Color.clear
                             .frame(width: 24, height: 0)
                             .accessibilityHidden(true)

@@ -936,10 +936,26 @@ final class ActionButtonStyleTests: XCTestCase {
         .environment(\.colorScheme, .dark)
         .dynamicTypeSize(dynamicTypeSize)
 
-        let renderer = ImageRenderer(content: fixture)
-        renderer.scale = 3
-        renderer.isOpaque = true
-        let image = try XCTUnwrap(renderer.uiImage)
+        let host = UIHostingController(rootView: fixture)
+        host.safeAreaRegions = []
+        let size = host.sizeThatFits(in: CGSize(width: width, height: CGFloat.greatestFiniteMagnitude))
+        let bounds = CGRect(x: 0, y: 0, width: width, height: ceil(size.height))
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        // A live window draws the UIKit-backed progress indicator.
+        let window = UIWindow(windowScene: scene)
+        window.frame = bounds
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        window.layoutIfNeeded()
+
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 3
+        format.opaque = true
+        format.preferredRange = .standard
+        let image = UIGraphicsImageRenderer(bounds: bounds, format: format).image { _ in
+            XCTAssertTrue(host.view.drawHierarchy(in: bounds, afterScreenUpdates: true))
+        }
         let pixels = try XCTUnwrap(image.cgImage)
         let data = try XCTUnwrap(pixels.dataProvider?.data) as Data
         XCTAssertEqual(pixels.bitsPerPixel, 32)
