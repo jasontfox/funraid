@@ -8,7 +8,9 @@ In Funraid 0.22.0 plain commands blend into status rows. Someone inspecting Dock
 
 Keep the list check above the containers. On detail, put Update first when eligible, followed by Confirm WebGUI Check when required, Start when stopped, Open Web UI when available and Stop last when running. Include the displayed name in Update and Stop. Preserve the unavailable reasons for paused, orphaned, unknown and stale states. Leave row navigation, cached refresh, detail fields and empty states intact.
 
-After an uncertain update, Update stays blocked until the owner verifies the result in Unraid’s WebGUI and acknowledges it through Confirm WebGUI Check. This acknowledgment neither checks registries nor installs an image. The separate WebGUI Array Operation link opens array management in a browser. Open Web UI opens the container’s own site.
+Use existing availability decisions unchanged. A paused container has suspended execution. An orphan is marked by Unraid as detached from its template. Unknown means the server supplied no usable value. Stale means a refresh failed and the last reading remains visible. Start requires Stopped and Stop requires Running. Update requires a known non-orphan with an available image update, image ID, primary name and Running or Stopped state. All three require a current selection, saved connection, successful inventory and no pending Docker operation or refresh.
+
+An uncertain update is one the app dispatched but could not verify, for example after a lost reply. When the app flags it for review, Update stays blocked until the person using Funraid verifies the result in Unraid’s WebGUI and acknowledges it through Confirm WebGUI Check. This acknowledgment neither checks registries nor installs an image. The separate WebGUI Array Operation link opens array management in a browser. Open Web UI opens the container’s own site.
 
 | Appearance | Commands |
 | --- | --- |
