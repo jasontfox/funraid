@@ -1,6 +1,6 @@
 # Internal TestFlight
 
-The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, pushes and manual runs on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes these runs without canceling an active delivery.
+The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, a manual run on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes trusted runs without canceling an active delivery.
 
 Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and the iOS 27.2 SDK. The test job uses an iPhone 17e simulator running iOS 27.2. The Xcode 27.3 update is deferred until GitHub completes its runner image rollout and a fresh pull request run verifies that toolchain. [Upgrade plan](ios-27-sdk-upgrade-plan.md)
 
@@ -33,11 +33,13 @@ Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and 
 
 ## Run and verify
 
-Once the workflow is present on the default branch, open **Actions → Internal TestFlight → Run workflow** and select `develop`. After the job uploads the build, confirm that App Store Connect finishes processing it and the internal group sees it.
+Push the annotated release tag on the verified integration commit and confirm that the remote `develop` tip equals the peeled tag commit. Once the workflow is present on the default branch, open **Actions → Internal TestFlight → Run workflow**, select `develop`, and enter the tag (for example, `v0.23.0`) as `release_tag`. Before signing, the workflow checks that the annotated tag points to the tested commit and that both app configurations have the tagged marketing version. The signing job uses a detached checkout of that commit.
+
+After the upload, verify the archived version and build in GitHub Actions, confirm that App Store Connect finishes processing, and check that the internal group sees the build.
 
 Reruns reuse the original workflow revision, commit, and build number. A run created before the rerun check was added retains the previous behavior and skips the upload job on every rerun. On newer runs, **Re-run all jobs** can retry delivery if the original commit is still the tip of `develop` and GitHub's job history accounts for every prior attempt. An attempt qualifies if **Upload to App Store Connect** was explicitly skipped, or if no upload job steps were recorded and the upload job was skipped or acquired no runner. A complete attempt containing only the simulator test job also qualifies. [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
 
-The check runs before signing or upload credentials are used. If a prior upload may have started, check App Store Connect for the exact app version and build number, including builds still processing. If the build is absent and you still need to deliver it, start a fresh run on `develop` for a new build number.
+The check runs before signing or upload credentials are used. If a prior upload may have started, check App Store Connect for the exact app version and build number, including builds still processing. If the build is absent and you still need to deliver it, start a fresh run on `develop` with the release tag still at its tip to obtain a new build number.
 
 CI uses `1000 + github.run_number` for `CFBundleVersion`. Keep build numbers above 1000 reserved for this workflow and keep its workflow identity so GitHub continues its run number sequence. Organizer first uploaded Funraid `0.21.2 (27)`. For a manual delivery of a version already uploaded by CI, coordinate the next build number with the workflow to avoid duplicates.
 
