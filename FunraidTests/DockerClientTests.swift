@@ -936,20 +936,17 @@ final class ActionButtonStyleTests: XCTestCase {
         .environment(\.colorScheme, .dark)
         .dynamicTypeSize(dynamicTypeSize)
 
-        let host = UIHostingController(rootView: fixture)
-        let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
-        let bounds = CGRect(x: 0, y: 0, width: size.width, height: ceil(size.height))
-        guard bounds.width > 0, bounds.height > 0, bounds.width.isFinite, bounds.height.isFinite else {
-            return XCTFail("Invalid screenshot dimensions: \(size)")
-        }
-
-        host.view.frame = bounds
-        host.view.layoutIfNeeded()
-        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
-            host.view.layer.render(in: context.cgContext)
-        }
+        let renderer = ImageRenderer(content: fixture)
+        renderer.scale = 3
+        renderer.isOpaque = true
+        let image = try XCTUnwrap(renderer.uiImage)
+        let pixels = try XCTUnwrap(image.cgImage)
+        let data = try XCTUnwrap(pixels.dataProvider?.data) as Data
+        XCTAssertEqual(pixels.bitsPerPixel, 32)
+        XCTAssertTrue(data.dropFirst(4).enumerated().contains { offset, component in
+            component != data[offset % 4]
+        }, "The rendered action buttons must differ from the background")
         let png = try XCTUnwrap(image.pngData())
-        XCTAssertFalse(png.isEmpty)
         let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
         attachment.name = name
         attachment.lifetime = .keepAlways
