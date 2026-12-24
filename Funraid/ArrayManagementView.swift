@@ -24,6 +24,7 @@ struct ArrayManagementView: View {
                     }
                     if activity.phase.needsRefresh {
                         Button("Refresh Array Status") { Task { await state.refresh() } }
+                            .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                             .disabled(state.isRefreshing)
                     }
                 }
@@ -39,6 +40,7 @@ struct ArrayManagementView: View {
                 }
                 if let url = state.profile?.origin.appending(path: "Main") {
                     Link("WebGUI Array Operation", destination: url)
+                        .buttonStyle(ActionButtonStyle(symbol: "safari"))
                 }
             }
             .listRowBackground(Color.mochaSurface)
@@ -152,6 +154,7 @@ struct ArrayManagementView: View {
             } label: {
                 Text(action.rawValue)
             }
+            .buttonStyle(ActionButtonStyle(symbol: action.symbol))
             .disabled(reason != nil)
             .accessibilityHint(Text(reason?.message ?? "Opens the action confirmation."))
             if let reason {
@@ -170,6 +173,7 @@ struct ArrayManagementView: View {
 
     private var connectionSettings: some View {
         Button("Connection Settings") { editingConnection = true }
+            .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
     }
 
     private func confirmationSheet(_ approval: ArrayActionConfirmation) -> some View {
@@ -215,6 +219,15 @@ struct ArrayManagementView: View {
 
 private extension ArrayManagementAction {
     var buttonRole: ButtonRole? { self == .stopArray || self == .cancelParity ? .destructive : nil }
+
+    var symbol: String {
+        switch self {
+        case .startArray, .startParity, .resumeParity: "play.fill"
+        case .stopArray: "stop.fill"
+        case .pauseParity: "pause.fill"
+        case .cancelParity: "xmark"
+        }
+    }
 
     var consequence: String {
         switch self {

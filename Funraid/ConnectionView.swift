@@ -56,15 +56,14 @@ struct ConnectionView: View {
 
             Section {
                 Button(action: connect) {
-                    HStack {
-                        Text(editing ? "Save connection" : "Connect")
-                        Spacer()
-                        if isSubmitting { ProgressView().accessibilityLabel("Connecting") }
-                    }
+                    Text(isSubmitting ? "Connecting…" : (editing ? "Save connection" : "Connect"))
                 }
+                .buttonStyle(ActionButtonStyle(symbol: "link", primary: true, busy: isSubmitting))
                 .disabled(isSubmitting || address.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .announceActionProgress("Connecting…", busy: isSubmitting)
                 if editing {
                     Button("Remove server", role: .destructive) { confirmsRemoval = true }
+                        .buttonStyle(ActionButtonStyle(symbol: "trash"))
                         .disabled(isSubmitting)
                 }
             }

@@ -56,6 +56,7 @@ struct ServerSettingsView: View {
                         .foregroundStyle(Color.mochaWarning)
                     permissionInstructions(group.permission)
                     Button("Connection Settings") { editingConnection = true }
+                        .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
                 }
             } else if load.error == nil {
                 ProgressView("Loading")
@@ -89,12 +90,12 @@ struct ServerSettingsView: View {
         .pickerStyle(.menu)
         .disabled(state.isSavingWebGUITheme || state.confirmedWebGUITheme == nil)
 
-        if state.isSavingWebGUITheme {
-            ProgressView("Saving Theme")
-        } else {
-            Button("Save Theme") { state.saveWebGUITheme() }
-                .disabled(!state.canSaveWebGUITheme)
+        Button(action: { state.saveWebGUITheme() }) {
+            Text(state.isSavingWebGUITheme ? "Saving Theme…" : "Save Theme")
         }
+        .buttonStyle(ActionButtonStyle(symbol: "checkmark", primary: true, busy: state.isSavingWebGUITheme))
+        .disabled(state.isSavingWebGUITheme || !state.canSaveWebGUITheme)
+        .announceActionProgress("Saving Theme…", busy: state.isSavingWebGUITheme)
         if let issue = state.webGUIThemeSaveIssue {
             webGUIThemeIssueRows(issue)
         }
@@ -102,6 +103,7 @@ struct ServerSettingsView: View {
            state.webGUIThemeSaveIssue == .unconfirmed ||
                 (state.webGUIThemeDraft != nil && state.confirmedWebGUITheme == nil) {
             Button("Refresh Theme") { Task { await state.refreshWebGUITheme() } }
+                .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                 .disabled(load.isLoading)
         }
         if state.savedWebGUIThemeNeedsReload {
@@ -125,6 +127,7 @@ struct ServerSettingsView: View {
         }
         if issue == .permissionRequired || issue == .rejectedKey {
             Button("Connection Settings") { editingConnection = true }
+                .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
         }
     }
 
@@ -182,6 +185,7 @@ struct ServerSettingsView: View {
         }
         if permissionRequired || rejectedKey {
             Button("Connection Settings") { editingConnection = true }
+                .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
         } else {
             Button("Retry") {
                 Task {
@@ -192,6 +196,7 @@ struct ServerSettingsView: View {
                     }
                 }
             }
+            .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
             .disabled(load.isLoading)
         }
     }
