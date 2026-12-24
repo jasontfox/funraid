@@ -1,0 +1,27 @@
+# Action buttons across Funraid
+
+## Why change the controls?
+
+In Funraid 0.22.0 plain commands blend into status rows. Someone inspecting Docker should be able to spot Check for Updates, distinguish it from installing an image and see which container Stop affects. Use the [approved visual treatment](funraid-ui-improvements/actions.png) across the app. Update All and starting a check from detail belong to later increments. This release keeps iOS 26 support and every existing operation, permission and confirmation.
+
+## What people see
+
+Keep the list check above the containers. On detail, put Update first when eligible, followed by any required WebGUI acknowledgment, Start when stopped, Open Web UI when available and Stop last when running. Include the displayed name in Update and Stop. Preserve the unavailable reasons for paused, orphaned, unknown and stale states. Leave row navigation, cached refresh, detail fields and empty states intact.
+
+| Appearance | Commands |
+| --- | --- |
+| Filled mauve with dark text | Update, Save Theme and the connection submit action, each in a separate group |
+| Muted red fill, red outline and label | Stop container, Remove server and destructive array commands |
+| Slate fill with light border and label | All other in-content commands including Check for Updates, Start, Confirm WebGUI Check, Open Web UI, array controls and WebGUI link, Refresh Theme, Report error, copy and email actions, Retry and recovery controls |
+
+Apply recovery buttons wherever errors appear, including dashboard, Power, notifications and Docker results. Keep destinations such as Back to Docker and ordinary navigation links native. Keep the compact branding footer links, toolbars, dialogs, sheet dismissal, swipe actions, menus and form fields native. Connection Settings in error content is an explicit recovery button. Do not add operations to read-only views.
+
+## Interaction and accessibility
+
+Use one shared presentation for existing commands. Each gets a full-width rounded surface, leading symbol and centered semibold verb. Use a magnifying glass for the server check. Reserve balanced space for the icon. At narrow widths or large text, wrap without truncation and stack icon above text when needed. Default to 48 points tall with at least 44 points of tappable height. Keep neighboring targets separate. Preserve button roles, hints and a single spoken label including the target. Hide decorative symbols from VoiceOver.
+
+Darken the surface on press. Show a muted surface when disabled and keep existing availability explanations. For checking, connecting and saving, retain the footprint with a spinner and spoken progress while pending. Keep existing activity sheets and result messages for operations that already use them. Leave other pending controls disabled under their existing rules. Never imply success from a tap.
+
+## Trade-offs and checks
+
+Tint alone still resembles informational text. A global style would also affect navigation and confirmations. Opt in at each command so styling cannot broaden which rows dispatch writes. Taller controls may require scrolling. Keep long labels legible and all actions reachable on a compact phone. Reuse the current data and callbacks without new requests, persisted values or access grants. A single tap must trigger only the selected command, once. Check normal and accessibility sizes, VoiceOver, disabled and busy states, permission recovery, cancel paths and unchanged Docker navigation using fixtures and both supported simulator generations. Use a read-only dev-server sanity check for the changed screens.
