@@ -909,6 +909,53 @@ final class ActionButtonStyleTests: XCTestCase {
         assertCompactSize(busy)
     }
 
+    func testCaptureActionButtonAppearance() throws {
+        try attachScreenshot("ActionButtons-Standard.png", dynamicTypeSize: .large)
+        try attachScreenshot("ActionButtons-Accessibility.png", dynamicTypeSize: .accessibility3)
+    }
+
+    private func attachScreenshot(_ name: String, dynamicTypeSize: DynamicTypeSize) throws {
+        let width: CGFloat = 320
+        let fixture = VStack(spacing: 12) {
+            Button("Update Home Network Media Library") {}
+                .buttonStyle(ActionButtonStyle(symbol: "arrow.up.to.line", primary: true))
+            Button("Open Web UI") {}
+                .buttonStyle(ActionButtonStyle(symbol: "safari"))
+            Button("Stop", role: .destructive) {}
+                .buttonStyle(ActionButtonStyle(symbol: "stop.fill"))
+            Button("Check for Updates") {}
+                .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass"))
+                .disabled(true)
+            Button("Checking for updates…") {}
+                .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: true))
+                .disabled(true)
+        }
+        .padding(16)
+        .frame(width: width)
+        .background(Color.mochaBase)
+        .environment(\.colorScheme, .dark)
+        .dynamicTypeSize(dynamicTypeSize)
+
+        let host = UIHostingController(rootView: fixture)
+        let size = host.sizeThatFits(in: CGSize(width: width, height: .greatestFiniteMagnitude))
+        let bounds = CGRect(x: 0, y: 0, width: size.width, height: ceil(size.height))
+        guard bounds.width > 0, bounds.height > 0, bounds.width.isFinite, bounds.height.isFinite else {
+            return XCTFail("Invalid screenshot dimensions: \(size)")
+        }
+
+        host.view.frame = bounds
+        host.view.layoutIfNeeded()
+        let image = UIGraphicsImageRenderer(bounds: bounds).image { context in
+            host.view.layer.render(in: context.cgContext)
+        }
+        let png = try XCTUnwrap(image.pngData())
+        XCTAssertFalse(png.isEmpty)
+        let attachment = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
     private func measureButton(
         _ title: String,
         dynamicTypeSize: DynamicTypeSize = .large,
