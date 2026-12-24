@@ -13,6 +13,7 @@ The app already decides which Docker actions are available based on container st
 | File | Blocker | Major | Nit |
 | --- | --- | --- | --- |
 | docs/designs/funraid-action-buttons.md | 0 | 5 | 7 |
+| docs/designs/funraid-action-buttons-implementation-plan.md | 0 | 8 | 4 |
 
 ## Traceability
 
@@ -25,3 +26,4 @@ The app already decides which Docker actions are available based on container st
 | S3, S4, S5 | Why change the controls?, What people see, Interaction and accessibility | f415b89 bounds error recovery and grounds the design in the visible Docker control |
 
 The feature document contains no implementation section. Stage 9 reviews the separate implementation plan.
+See [implementation readiness](implementation_readiness_report.md) for mapping R1–R3, D1–D3 and P1–P6 to the plan fixes. No open findings.
