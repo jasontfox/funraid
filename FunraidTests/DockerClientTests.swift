@@ -1,4 +1,5 @@
 import Foundation
+import SwiftUI
 import Synchronization
 import UIKit
 import XCTest
@@ -878,6 +879,53 @@ final class DockerClientTests: XCTestCase {
         let body = try XCTUnwrap(request.httpBody)
         let packet = try XCTUnwrap(JSONSerialization.jsonObject(with: body) as? [String: Any])
         return try XCTUnwrap(packet["query"] as? String)
+    }
+}
+
+@MainActor
+final class ActionButtonStyleTests: XCTestCase {
+    func testAccessibilityLabelWrapsWithinCompactWidth() {
+        let short = measureButton("Update Plex")
+        let long = measureButton(
+            "Update Home Network Media Library and Photo Backup",
+            dynamicTypeSize: .accessibility3
+        )
+
+        assertCompactSize(short)
+        assertCompactSize(long)
+        XCTAssertGreaterThan(long.height, short.height)
+    }
+
+    func testDisabledAndBusyControlsRetainCompactTouchTargets() {
+        let disabled = measureButton("Check for Updates", disabled: true)
+        let busy = measureButton(
+            "Checking for updates…",
+            dynamicTypeSize: .accessibility3,
+            disabled: true,
+            busy: true
+        )
+
+        assertCompactSize(disabled)
+        assertCompactSize(busy)
+    }
+
+    private func measureButton(
+        _ title: String,
+        dynamicTypeSize: DynamicTypeSize = .large,
+        disabled: Bool = false,
+        busy: Bool = false
+    ) -> CGSize {
+        let button = Button(title) {}
+            .buttonStyle(ActionButtonStyle(symbol: "arrow.up.to.line", busy: busy))
+            .disabled(disabled)
+            .dynamicTypeSize(dynamicTypeSize)
+        let host = UIHostingController(rootView: button)
+        return host.sizeThatFits(in: CGSize(width: 320, height: .greatestFiniteMagnitude))
+    }
+
+    private func assertCompactSize(_ size: CGSize, file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertLessThanOrEqual(size.width, 320, file: file, line: line)
+        XCTAssertGreaterThanOrEqual(size.height, 48, file: file, line: line)
     }
 }
 

@@ -29,3 +29,14 @@ Darken the surface on press. Show a muted surface when disabled and keep existin
 ## Trade-offs and checks
 
 Tint alone still resembles informational text. A global style would also affect navigation and confirmations. Opt in at each command so styling cannot broaden which rows dispatch writes. Taller controls may require scrolling. Keep long labels legible and all actions reachable on a compact phone. Reuse the current data and callbacks without new requests, persisted values or access grants. A single tap must trigger only the selected command, once. Check normal and accessibility sizes, VoiceOver, disabled and busy states, permission recovery, cancel paths and unchanged Docker navigation using fixtures and iOS 26 and 27 simulators. On the funraid-dev Unraid test VM, open Docker, a container and Server Settings. Record the visible labels and enabled states against the reported data without submitting changes.
+
+## Mock transport evidence
+
+The loopback HTTPS smoke used the standalone mock with synthetic credentials and a temporary test certificate. Requests came from an HTTP client. App interaction checks require simulator evidence.
+
+| Scenario | Observed result |
+| --- | --- |
+| Dashboard | Rejected key returned HTTP 401. The valid key produced one dashboard event with Mock Tower and a started array. |
+| Docker update success | Two inventory reads returned the original ID. One update and the third inventory read returned the replacement ID. |
+| Docker update forbidden | Two inventory reads returned the original ID. One update returned GraphQL `FORBIDDEN`. |
+| Docker update disconnect | The mock disconnected on the only update request. The third inventory read returned the replacement ID. |

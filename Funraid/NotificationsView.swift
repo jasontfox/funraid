@@ -138,8 +138,10 @@ struct NotificationsView: View {
             }
             if permissionRequired || rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             } else {
                 Button("Refresh") { Task { await load.refresh(for: state.profile) } }
+                    .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
                     .disabled(load.isLoading)
             }
         }
@@ -156,6 +158,7 @@ struct NotificationsView: View {
             }
             if error == .permissionRequired || error == .rejectedKey {
                 Button("Connection Settings") { editingConnection = true }
+                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
             }
         }
         .listRowBackground(Color.mochaSurface)
