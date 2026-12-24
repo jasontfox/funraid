@@ -1,0 +1,1 @@
+Initial reviews of 7e85392 used the readable design, approved image, architecture and Docker view, state and model. Z1 (major, Execution and recovery) identified ambiguous recovery after termination. The review now warns before execution and states that post-launch verification is manual. No false compromise detected.
