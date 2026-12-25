@@ -43,6 +43,12 @@ Use the same profile-scoped check as the list. One explicit tap runs the argumen
 
 **Complete when** navigation in either direction shares one in-flight check, duplicate taps and conflicting writes are blocked, and changes to other containers appear on return to the list. Verify unavailable containers, failed reload, denied access, timeouts and late responses after switching servers.
 
-## Future verification and delivery
+## Iteration results
 
-For each increment follow the [feature iteration plan](../feature-iteration-plan.md) through design and implementation-plan reviews, parallel implementation and testing, PR, merge and release before starting the next. Use the API mock for deterministic scenarios and simulator tests, then funraid-dev for real-server sanity checks. Keep evidence separate. Production requires explicit authorization. Verify each semantic release, signed build and internal TestFlight availability, and record physical-device feedback when available.
+| Increment | Release | Internal TestFlight |
+| --- | --- | --- |
+| Shared action buttons | [v0.23.0](https://github.com/jasontfox/funraid/releases/tag/v0.23.0) | Apple confirmed build 1024 available. |
+| Docker Update All | [v0.24.0](https://github.com/jasontfox/funraid/releases/tag/v0.24.0) | Apple confirmed build 1028 available. |
+| Check from container detail | v0.25.0 | Delivery pending. [Design and verification](funraid-docker-detail-check.md#verification) |
+
+Physical-device tester feedback is pending.

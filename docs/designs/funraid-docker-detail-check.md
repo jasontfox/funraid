@@ -31,3 +31,12 @@ A global check can consume time and network capacity for many images. Explain sc
 ## Acceptance
 
 Verify both navigation directions during one held check, no writes to images, duplicate-tap suppression, profile changes and a successful readback missing the exact selected ID. A different ID with the same name must leave the selected container unavailable. Cover denied, unsupported, stale, uncertain and successful responses with synthetic fixtures. Check long labels, spoken scope and disabled progress on iOS 26 and 27. Use only a read-only inventory sanity check against the isolated funraid-dev VM. Exercise the server-wide operation on the mock.
+
+
+## Verification
+
+- Returning from detail initially triggered extra inventory reads. A view-local `@State` generation guard now records when the list has loaded for the current profile, so returning from detail reuses that inventory. Profile changes still trigger loading.
+- On the integrated `988b583` code, iPhone 17 Pro on iOS 26.5 and iPhone 18 Pro Max on iOS 27.2 each passed all 47 Docker tests and all 221 full-scheme tests. The Mac used Xcode 27.3 (27C47) and iPhoneSimulator SDK 27.3. The disposable simulators and temporary test data were removed.
+- On iOS 26.5, the HTTPS mock UI smoke test passed on the integrated `988b583` code at standard and Accessibility Medium text sizes. Each run sent one dashboard request, one initial Docker inventory read, one digest check and one inventory reload. The test verified shared disabled progress and the result on both screens. The logs showed zero installation requests and zero extra navigation reads.
+- The isolated funraid-dev VM was verified by its login identity. Its read-only Docker inventory request returned HTTP 200 and a Docker socket GraphQL `INTERNAL_SERVER_ERROR`, with no inventory rows available. No live mutations were sent.
+- Spoken VoiceOver verification is pending.
