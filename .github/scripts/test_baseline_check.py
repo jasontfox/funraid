@@ -22,8 +22,9 @@ SCHEME = """\
 
 class BaselineCheckTests(unittest.TestCase):
     def setUp(self):
-        directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.scheme = Path(directory) / "Funraid.xcscheme"
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.scheme = Path(directory.name) / "Funraid.xcscheme"
         self.scheme.write_text(SCHEME.format(skipped="NO"), encoding="utf-8")
         self.expected = [FIRST, SECOND]
         self.actual = [
