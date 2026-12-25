@@ -46,3 +46,5 @@ List completion and manual observations in the workflow page or through the CLI.
 gh run list --repo jasontfox/funraid --workflow ci-shadow.yml --limit 20
 gh run view "${observer_run_id}" --repo jasontfox/funraid --log
 ```
+
+This sentence marks a disposable synthetic comparison for the CI shadow trial.
