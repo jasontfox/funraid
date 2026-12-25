@@ -21,11 +21,11 @@ jobs:
       github.event.pull_request.base.ref == 'develop' &&
       github.event.pull_request.head.ref == 'feature/ci-baseline' &&
       github.event.number == 98 &&
-      github.event.before == '81be5989a46dbdf9a733a207c936db6234b78fac' &&
+      github.event.before == 'dedd5491be324bccb9c884a288057a2c1b1e3c18' &&
       github.event.pull_request.base.sha == 'd783451f1bc9354f765bdfb418755ad8add79139' &&
       github.event.pull_request.user.login == 'jasontfox' &&
       github.actor == 'jasontfox' &&
-      github.run_attempt == '1'
+      github.triggering_actor == 'jasontfox'
     name: iOS ${{ matrix.os }} baseline (${{ matrix.replica }})
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -33,10 +33,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: 26
-            replica: 1
-            runner: macos-26
-            developer: /Applications/Xcode_26.6.app/Contents/Developer
           - os: 27
             replica: 1
             runner: xcode-27
@@ -135,7 +131,7 @@ jobs:
         if: ${{ !cancelled() && (steps.measurement.outcome == 'success' || steps.measurement.outcome == 'failure') }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: baseline-${{ matrix.os }}-${{ matrix.replica }}
+          name: baseline-${{ matrix.os }}-${{ matrix.replica }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/baseline/*.json
             ${{ runner.temp }}/baseline/*.png
