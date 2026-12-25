@@ -2,7 +2,7 @@ name: CI baseline measurement
 
 on:
   pull_request:
-    types: [opened]
+    types: [synchronize]
     branches: [develop]
 
 permissions:
@@ -20,6 +20,9 @@ jobs:
       github.event.pull_request.head.repo.full_name == 'jasontfox/funraid' &&
       github.event.pull_request.base.ref == 'develop' &&
       github.event.pull_request.head.ref == 'feature/ci-baseline' &&
+      github.event.number == 98 &&
+      github.event.before == '81be5989a46dbdf9a733a207c936db6234b78fac' &&
+      github.event.pull_request.base.sha == 'd783451f1bc9354f765bdfb418755ad8add79139' &&
       github.event.pull_request.user.login == 'jasontfox' &&
       github.actor == 'jasontfox' &&
       github.run_attempt == '1'
@@ -29,13 +32,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [26, 27]
-        replica: [1, 2, 3]
         include:
           - os: 26
+            replica: 1
             runner: macos-26
             developer: /Applications/Xcode_26.6.app/Contents/Developer
           - os: 27
+            replica: 1
+            runner: xcode-27
+            developer: /Applications/Xcode_27.2.app/Contents/Developer
+          - os: 27
+            replica: 2
             runner: xcode-27
             developer: /Applications/Xcode_27.2.app/Contents/Developer
     env:
