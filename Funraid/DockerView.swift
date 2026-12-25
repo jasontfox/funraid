@@ -7,6 +7,7 @@ struct DockerView: View {
     let state: FunraidState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
+    @State private var loadedGeneration: UUID?
 
     var body: some View {
         List {
@@ -65,7 +66,12 @@ struct DockerView: View {
             DockerDetailView(state: state) { editingConnection = true }
         }
         .refreshable { await state.refreshDocker() }
-        .task(id: state.generation) { await state.refreshDocker() }
+        .task(id: state.generation) {
+            guard loadedGeneration != state.generation || state.dockerReading == nil else { return }
+            loadedGeneration = state.generation
+            guard state.dockerUpdateCheckStatus != .checking else { return }
+            await state.refreshDocker()
+        }
         .overlay {
             if state.dockerReading == nil, state.dockerError == nil {
                 ProgressView("Loading Docker containers")
