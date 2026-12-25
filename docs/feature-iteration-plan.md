@@ -42,6 +42,8 @@ The [write-capability discovery](designs/funraid-write-capabilities-discovery.md
 
 **Action buttons (planned v0.23.0, project build 29).** Apply a shared action style to Docker controls, connection, theme, array actions, diagnostics, and recovery commands. Verify the simulator scheme on iOS 26 and 27, mock requests and cancellations, Dynamic Type and VoiceOver, and read-only labels and enabled states on funraid-dev. Delivery uses an annotated tag at the verified integration commit. [Design and evidence](designs/funraid-action-buttons.md) · [Implementation and delivery plan](designs/funraid-action-buttons-implementation-plan.md)
 
+**Docker Update All (v0.24.0, project build 30).** Review eligible updates and exclusions from the Docker list, then confirm one batch. Funraid updates containers in order, checks the replacement after each update, and reports the outcome for each reviewed container. [Design and verification](designs/funraid-docker-update-all.md#verification) · [Implementation and delivery plan](designs/funraid-docker-update-all-implementation-plan.md)
+
 ## Iteration loop
 
 | Step | Work and completion evidence |

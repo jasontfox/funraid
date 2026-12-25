@@ -81,16 +81,20 @@ struct DockerView: View {
                     Image(systemName: "arrow.clockwise")
                         .accessibilityLabel("Refresh Docker")
                 }
-                .disabled(state.isLoadingDocker)
+                .disabled(state.isLoadingDocker || isRunningBatch)
             }
         }
         .onChange(of: state.generation) { editingConnection = false }
         .sheet(isPresented: Binding(
-            get: { editingConnection || state.dockerActivity?.action == .update },
+            get: { editingConnection || state.dockerBatch != nil || state.dockerActivity?.action == .update },
             set: { presented in
                 if !presented {
                     editingConnection = false
-                    state.dismissDockerActivity()
+                    if state.dockerBatch != nil {
+                        state.dismissDockerBatch()
+                    } else {
+                        state.dismissDockerActivity()
+                    }
                 }
             }
         )) {
@@ -101,7 +105,13 @@ struct DockerView: View {
                     }
                     .navigationTitle("Connection")
                     .navigationBarTitleDisplayMode(.inline)
-                } else if let activity = state.dockerActivity {
+                } else if let batch = state.dockerBatch {
+                    DockerBatchSheet(batch: batch, confirm: { state.beginDockerBatch() },
+                                     done: state.dismissDockerBatch) {
+                        editingConnection = true
+                        state.dismissDockerBatch()
+                    }
+                } else if let activity = state.dockerActivity, activity.action == .update {
                     DockerUpdateSheet(activity: activity, done: state.dismissDockerActivity) {
                         editingConnection = true
                         state.dismissDockerActivity()
@@ -111,17 +121,39 @@ struct DockerView: View {
         }
     }
 
+    private var isRunningBatch: Bool {
+        state.dockerBatch?.phase.isRunning == true
+    }
+
     private var updateCheckSection: some View {
         let checking = state.dockerUpdateCheckStatus == .checking
         return Section {
             if checking || state.dockerReading?.containers.isEmpty == false {
-                let progressLabel = "Checking for updates…"
-                Button(checking ? progressLabel : "Check for Updates") {
-                    state.beginDockerUpdateCheck()
+                VStack(alignment: .leading, spacing: 12) {
+                    if let preview = state.dockerBatchPreview {
+                        Text(batchSummary(preview))
+                            .font(.headline)
+                            .fixedSize(horizontal: false, vertical: true)
+                        Button(preview.targets.isEmpty ? "Update All" : "Update All (\(preview.targets.count))") {
+                            state.reviewDockerBatch()
+                        }
+                        .buttonStyle(ActionButtonStyle(symbol: "arrow.up.to.line", primary: true))
+                        .disabled(!state.canReviewDockerBatch)
+                        if preview.snapshot.isPartial {
+                            Text("Update All can only include containers shown here.")
+                                .font(.footnote)
+                                .foregroundStyle(Color.mochaWarning)
+                        }
+                    }
+                    let progressLabel = "Checking for updates…"
+                    Button(checking ? progressLabel : "Check for Updates") {
+                        state.beginDockerUpdateCheck()
+                    }
+                    .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: checking))
+                    .disabled(checking || !state.canCheckDockerUpdates)
+                    .announceActionProgress(progressLabel, busy: checking)
                 }
-                .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: checking))
-                .disabled(checking || !state.canCheckDockerUpdates)
-                .announceActionProgress(progressLabel, busy: checking)
+                .padding(.vertical, 6)
             }
 
             switch state.dockerUpdateCheckStatus {
@@ -152,6 +184,18 @@ struct DockerView: View {
         .listRowBackground(Color.mochaSurface)
     }
 
+    private func batchSummary(_ preview: DockerBatch) -> String {
+        let available = preview.totalCount == 1 ? "1 update available" : "\(preview.totalCount) updates available"
+        let counts = Dictionary(grouping: preview.exclusions, by: \.reason).mapValues(\.count)
+        let reasons = ["Verify in WebGUI", "Paused", "Orphaned", "Incomplete details"]
+        let reasonCounts: [String] = reasons.compactMap { reason in
+            guard let count = counts[reason] else { return nil }
+            let label = reason == "Verify in WebGUI" ? "to verify in WebGUI" : reason.lowercased()
+            return "\(count) \(label)"
+        }
+        return ([available] + reasonCounts).joined(separator: " · ")
+    }
+
     private func errorSection(_ error: any Error) -> some View {
         let permissionRequired = error as? DockerReadError == .permissionRequired
         let rejectedKey = error as? UnraidError == .rejectedKey
@@ -175,7 +219,7 @@ struct DockerView: View {
                     Task { await state.refreshDocker() }
                 }
                 .buttonStyle(ActionButtonStyle(symbol: "arrow.clockwise"))
-                .disabled(state.isLoadingDocker)
+                .disabled(state.isLoadingDocker || isRunningBatch)
             }
         }
         .listRowBackground(Color.mochaSurface)
@@ -417,6 +461,177 @@ private struct DockerDetailView: View {
         if container.state == .paused { return "Update is unavailable while paused." }
         if container.update == .unknown { return "Update status is unavailable." }
         return "Update requires a known container state, primary name, image, and orphan status."
+    }
+}
+
+private struct DockerBatchSheet: View {
+    let batch: DockerBatch
+    let confirm: () -> Void
+    let done: () -> Void
+    let openConnection: () -> Void
+
+    var body: some View {
+        List {
+            switch batch.phase {
+            case .review:
+                review
+                exclusions
+                Section {
+                    Button(batch.targets.count == 1 ? "Update 1 Container" : "Update \(batch.targets.count) Containers",
+                           action: confirm)
+                        .buttonStyle(ActionButtonStyle(symbol: "arrow.up.to.line", primary: true))
+                }
+                .listRowBackground(Color.mochaSurface)
+            case .staleReview:
+                Section {
+                    Label("Docker changed. Close and review again.", systemImage: "exclamationmark.triangle")
+                        .foregroundStyle(Color.mochaWarning)
+                }
+                .listRowBackground(Color.mochaSurface)
+            case let .running(index):
+                Section {
+                    ProgressView(progressLabel(index))
+                        .accessibilityLabel(progressLabel(index))
+                }
+                .listRowBackground(Color.mochaSurface)
+            case .finished:
+                results
+                exclusions
+            }
+        }
+        .foregroundStyle(Color.mochaText)
+        .scrollContentBackground(.hidden)
+        .background(Color.mochaBase)
+        .navigationTitle("Update All")
+        .navigationBarTitleDisplayMode(.inline)
+        .interactiveDismissDisabled(batch.phase.isRunning)
+        .toolbar {
+            if batch.phase == .review {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel", action: done) }
+            } else if !batch.phase.isRunning {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(batch.phase == .staleReview ? "Close" : "Done", action: done)
+                }
+            }
+        }
+        .onChange(of: batch.phase) {
+            switch batch.phase {
+            case let .running(index):
+                AccessibilityNotification.Announcement(progressLabel(index)).post()
+            case .finished:
+                AccessibilityNotification.Announcement("Docker update results are ready.").post()
+            case .staleReview:
+                AccessibilityNotification.Announcement("Docker changed. Close and review again.").post()
+            case .review:
+                break
+            }
+        }
+    }
+
+    private var review: some View {
+        Group {
+            Section {
+                Label("Updating containers can interrupt their services.", systemImage: "exclamationmark.triangle")
+                    .foregroundStyle(Color.mochaWarning)
+                Text("If the app closes during an update, verify the results in Unraid’s WebGUI before trying again.")
+                if batch.snapshot.isPartial {
+                    Text("Some container details are unavailable. This review can only include containers shown here.")
+                }
+            }
+            .listRowBackground(Color.mochaSurface)
+            Section("Containers to Update") {
+                ForEach(batch.targets) { container in
+                    row(container, status: container.state.rawValue, color: container.state.statusColor)
+                }
+            }
+            .listRowBackground(Color.mochaSurface)
+        }
+    }
+
+    @ViewBuilder
+    private var exclusions: some View {
+        if !batch.exclusions.isEmpty {
+            Section("Excluded") {
+                ForEach(batch.exclusions, id: \.container.id) { exclusion in
+                    row(exclusion.container, status: exclusion.reason, color: .mochaWarning)
+                }
+            }
+            .listRowBackground(Color.mochaSurface)
+        }
+    }
+
+    private var results: some View {
+        Section("Results") {
+            ForEach(batch.targets.indices, id: \.self) { index in
+                let result = batch.outcomes.indices.contains(index) ? batch.outcomes[index] : nil
+                let summary = resultSummary(result)
+                row(batch.targets[index], status: summary.status, color: summary.color, detail: summary.detail)
+            }
+            if let result = batch.outcomes.last {
+                if result == .writePermissionRequired {
+                    Text(dockerGrantInstructions(write: true))
+                        .font(.footnote)
+                }
+                if result == .readPermissionRequired || result == .unconfirmed(.refreshDenied) {
+                    Text(dockerGrantInstructions(write: false))
+                        .font(.footnote)
+                }
+                if [.rejectedKey, .writePermissionRequired, .readPermissionRequired,
+                    .unconfirmed(.refreshRejectedKey), .unconfirmed(.refreshDenied)].contains(result) {
+                    Button("Connection Settings", action: openConnection)
+                        .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
+                }
+            }
+        }
+        .listRowBackground(Color.mochaSurface)
+    }
+
+    private func row(_ container: DockerContainer, status: String, color: Color, detail: String? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(batch.displayName(for: container))
+                .font(.headline)
+            Text(status)
+                .foregroundStyle(color)
+            if let detail {
+                Text(detail)
+                    .font(.footnote)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func progressLabel(_ index: Int) -> String {
+        "Updating \(batch.displayName(for: batch.targets[index])) · \(index + 1) of \(batch.targets.count)"
+    }
+
+    private func resultSummary(_ result: DockerActionActivity.Result?) -> (status: String, color: Color, detail: String?) {
+        switch result {
+        case nil:
+            return ("Not attempted", .secondary, "The batch stopped before reaching this container.")
+        case .confirmed:
+            return ("Updated", .mochaGreen, nil)
+        case .changedBeforeDispatch:
+            return ("Skipped", .mochaWarning, "The container changed or was missing from the refreshed inventory.")
+        case .preflightFailed:
+            return ("Failed", .mochaWarning, "Container refresh failed. Refresh Docker before trying again.")
+        case .rejectedKey:
+            return ("Failed", .mochaWarning, "Unraid rejected the saved API key. Check Connection Settings.")
+        case .readPermissionRequired:
+            return ("Failed", .mochaWarning, "Docker read permission is required to check the container.")
+        case .writePermissionRequired:
+            return ("Failed", .mochaWarning, "Docker write permission is required to update the container.")
+        case let .unconfirmed(observation):
+            let instruction = "Verify the update in Unraid’s WebGUI, then use Confirm WebGUI Check in container details."
+            let reason = switch observation {
+            case .refreshFailed: "Container refresh failed."
+            case .refreshRejectedKey: "Unraid rejected the API key during refresh."
+            case .refreshDenied: "Docker read permission is required to refresh."
+            case .targetMissing: "The refreshed inventory did not contain a matching container."
+            case .found: "The refreshed inventory did not verify the installed image."
+            }
+            return ("Unconfirmed", .mochaWarning, "\(reason) \(instruction)")
+        }
     }
 }
 

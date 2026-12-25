@@ -1,0 +1,1 @@
+Fresh reviews found no remaining issues in the revised interruption rule, alternatives, operational mitigations and whitespace handling. The design reuses the existing update contract and profile state. The implementation plan is reviewed separately.
