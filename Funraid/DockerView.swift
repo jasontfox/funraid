@@ -7,6 +7,7 @@ struct DockerView: View {
     let state: FunraidState
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @State private var editingConnection = false
+    @State private var loadedGeneration: UUID?
 
     var body: some View {
         List {
@@ -65,7 +66,12 @@ struct DockerView: View {
             DockerDetailView(state: state) { editingConnection = true }
         }
         .refreshable { await state.refreshDocker() }
-        .task(id: state.generation) { await state.refreshDocker() }
+        .task(id: state.generation) {
+            guard loadedGeneration != state.generation || state.dockerReading == nil else { return }
+            loadedGeneration = state.generation
+            guard state.dockerUpdateCheckStatus != .checking else { return }
+            await state.refreshDocker()
+        }
         .overlay {
             if state.dockerReading == nil, state.dockerError == nil {
                 ProgressView("Loading Docker containers")
@@ -145,41 +151,12 @@ struct DockerView: View {
                                 .foregroundStyle(Color.mochaWarning)
                         }
                     }
-                    let progressLabel = "Checking for updates…"
-                    Button(checking ? progressLabel : "Check for Updates") {
-                        state.beginDockerUpdateCheck()
-                    }
-                    .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: checking))
-                    .disabled(checking || !state.canCheckDockerUpdates)
-                    .announceActionProgress(progressLabel, busy: checking)
+                    DockerUpdateCheckButton(state: state, showsScope: false)
                 }
                 .padding(.vertical, 6)
             }
 
-            switch state.dockerUpdateCheckStatus {
-            case .finished:
-                Text("Update check finished")
-            case .reloadFailed:
-                Text("Update check finished, but Docker status couldn’t be reloaded")
-            case .rejectedKey:
-                Text("Unraid rejected the saved API key")
-                Button("Connection Settings") { editingConnection = true }
-                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
-            case .failed(.writePermissionRequired):
-                Text("Docker write permission is required to check for updates.")
-                Text(dockerGrantInstructions(write: true))
-                    .font(.footnote)
-                Button("Connection Settings") { editingConnection = true }
-                    .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
-            case .failed(.unavailable):
-                Text("Check for updates in the Docker page of the Unraid WebGUI")
-            case .failed(.serverFailure):
-                Text("Unraid couldn’t complete the update check")
-            case .failed(.unconfirmed):
-                Text("The update check may still be running on Unraid. Wait before trying again.")
-            case .checking, nil:
-                EmptyView()
-            }
+            DockerUpdateCheckFeedback(state: state) { editingConnection = true }
         }
         .listRowBackground(Color.mochaSurface)
     }
@@ -295,6 +272,66 @@ struct DockerView: View {
     }
 }
 
+private struct DockerUpdateCheckButton: View {
+    let state: FunraidState
+    let showsScope: Bool
+
+    var body: some View {
+        let checking = state.dockerUpdateCheckStatus == .checking
+        let progressLabel = "Checking for updates…"
+        let scope = "Checks all containers on this server."
+
+        VStack(alignment: .leading, spacing: 4) {
+            Button(checking ? progressLabel : "Check for Updates") {
+                state.beginDockerUpdateCheck()
+            }
+            .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: checking))
+            .disabled(checking || !state.canCheckDockerUpdates)
+            .accessibilityHint(showsScope ? scope : "")
+            .announceActionProgress(progressLabel, busy: checking)
+            if showsScope {
+                Text(scope)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityHidden(true)
+            }
+        }
+    }
+}
+
+private struct DockerUpdateCheckFeedback: View {
+    let state: FunraidState
+    let openConnection: () -> Void
+
+    var body: some View {
+        switch state.dockerUpdateCheckStatus {
+        case .finished:
+            Text("Update check finished")
+        case .reloadFailed:
+            Text("Update check finished, but Docker status couldn’t be reloaded")
+        case .rejectedKey:
+            Text("Unraid rejected the saved API key")
+            Button("Connection Settings", action: openConnection)
+                .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
+        case .failed(.writePermissionRequired):
+            Text("Docker write permission is required to check for updates.")
+            Text(dockerGrantInstructions(write: true))
+                .font(.footnote)
+            Button("Connection Settings", action: openConnection)
+                .buttonStyle(ActionButtonStyle(symbol: "gearshape"))
+        case .failed(.unavailable):
+            Text("Check for updates in the Docker page of the Unraid WebGUI")
+        case .failed(.serverFailure):
+            Text("Unraid couldn’t complete the update check")
+        case .failed(.unconfirmed):
+            Text("The update check may still be running on Unraid. Wait before trying again.")
+        case .checking, nil:
+            EmptyView()
+        }
+    }
+}
+
 private struct DockerDetailView: View {
     private enum Prompt {
         case action(DockerActionConfirmation)
@@ -352,6 +389,8 @@ private struct DockerDetailView: View {
 
                 Section("Actions") {
                     updateActions(for: container)
+                    DockerUpdateCheckButton(state: state, showsScope: true)
+                    DockerUpdateCheckFeedback(state: state, openConnection: openConnection)
                     switch container.state {
                     case .stopped: actionButton(.start, for: container)
                     case .running: EmptyView()

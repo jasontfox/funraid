@@ -452,6 +452,80 @@ final class DockerClientTests: XCTestCase {
         XCTAssertTrue(try query(FixtureProtocol.requests[2]).hasPrefix("query FunraidDockerContainers"))
     }
 
+    func testDockerUpdateCheckFromDetailContinuesAcrossSelectionChanges() async throws {
+        let initial = batchInventory([batchRow("a", update: false), batchRow("b")])
+        let refreshed = batchInventory([batchRow("a"), batchRow("b", update: false)])
+        let state = actionState(with: [initial, checkAcknowledgment, refreshed])
+        await state.refreshDocker()
+        XCTAssertTrue(state.canReviewDockerBatch)
+        state.selectDockerContainer("a")
+        XCTAssertEqual(state.selectedDockerContainer?.update, .current)
+        FixtureProtocol.holdReplies()
+        defer { FixtureProtocol.resumeReplies() }
+
+        let check = try XCTUnwrap(state.beginDockerUpdateCheck())
+        try await waitForRequests(2)
+        state.selectDockerContainer(nil)
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .checking)
+        XCTAssertNil(state.beginDockerUpdateCheck())
+        XCTAssertFalse(state.canReviewDockerBatch)
+        state.reviewDockerBatch()
+        XCTAssertNil(state.dockerBatch)
+        state.selectDockerContainer("a")
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .checking)
+
+        FixtureProtocol.resumeReplies()
+        XCTAssertTrue(FixtureProtocol.releaseNext())
+        await check.value
+
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .finished)
+        XCTAssertEqual(state.selectedDockerContainer?.update, .available)
+        state.selectDockerContainer(nil)
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .finished)
+        XCTAssertEqual(state.dockerReading?.containers.map(\.update), [.available, .current])
+        try assertBatchRequests(["read", "mutation FunraidCheckDockerUpdates { refreshDockerDigests }", "read"])
+    }
+
+    func testDockerUpdateCheckFromPausedOrphanKeepsOriginalSelectionWhenIDChanges() async throws {
+        let initial = batchInventory([batchRow("old", name: "/A", state: "PAUSED", update: nil, orphaned: true)])
+        let refreshed = batchInventory([batchRow("new", name: "/A")])
+        let state = actionState(with: [initial, checkAcknowledgment, refreshed])
+        await state.refreshDocker()
+        state.selectDockerContainer("old")
+        XCTAssertEqual(state.selectedDockerContainer?.state, .paused)
+        XCTAssertEqual(state.selectedDockerContainer?.isOrphaned, true)
+        XCTAssertEqual(state.selectedDockerContainer?.update, .unknown)
+
+        let check = try XCTUnwrap(state.beginDockerUpdateCheck())
+        await check.value
+
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .finished)
+        XCTAssertEqual(state.selectedDockerID, "old")
+        XCTAssertNil(state.selectedDockerContainer)
+        XCTAssertEqual(state.dockerReading?.containers.map(\.id), ["new"])
+        XCTAssertEqual(state.dockerReading?.containers.map(\.name), ["A"])
+        state.selectDockerContainer(nil)
+        XCTAssertTrue(state.canCheckDockerUpdates)
+        try assertBatchRequests(["read", "mutation FunraidCheckDockerUpdates { refreshDockerDigests }", "read"])
+    }
+
+    func testDockerUpdateCheckFromDetailRetainsPermissionFailureAfterReturningToList() async throws {
+        let state = actionState(with: [inventory(), .init(403, "{}")])
+        await state.refreshDocker()
+        let original = try XCTUnwrap(state.dockerReading)
+        state.selectDockerContainer("opaque")
+        XCTAssertNotNil(state.selectedDockerContainer)
+
+        let check = try XCTUnwrap(state.beginDockerUpdateCheck())
+        await check.value
+
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .failed(.writePermissionRequired))
+        state.selectDockerContainer(nil)
+        XCTAssertEqual(state.dockerUpdateCheckStatus, .failed(.writePermissionRequired))
+        XCTAssertEqual(state.dockerReading, original)
+        try assertBatchRequests(["read", "mutation FunraidCheckDockerUpdates { refreshDockerDigests }"])
+    }
+
     func testFailedDockerUpdateCheckReadbackRetainsInventoryAndOrdinaryRefreshRecovers() async throws {
         let state = actionState(with: [
             inventory(update: false), checkAcknowledgment, .init(failure: .timedOut), inventory(update: true)
