@@ -34,11 +34,21 @@ jobs:
     runs-on: xcode-27
     timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+      - id: checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+      - name: Check evidence fixtures
+        run: |
+          checkout_sha="$(git rev-parse HEAD)"
+          checkout_tree="$(git rev-parse 'HEAD^{tree}')"
+          test "$checkout_sha" = "$GITHUB_SHA"
+          printf '%s\n' "$checkout_sha" "$checkout_tree" > "$RUNNER_TEMP/evidence-checkout"
+          python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py'
       - name: Test Funraid on iOS 27.2
+        id: simulator
+        if: ${{ !cancelled() && steps.checkout.outcome == 'success' }}
         run: |
           xcode_version="$(xcodebuild -version)"
           printf '%s\n' "$xcode_version"
@@ -47,9 +57,22 @@ jobs:
           printf 'iOS SDK %s\n' "$sdk_version"
           test "$sdk_version" = '27.2'
           simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          echo "id=$simulator_id" >> "$GITHUB_OUTPUT"
           xcodebuild test -project Funraid.xcodeproj -scheme Funraid \
             -destination "platform=iOS Simulator,id=$simulator_id" \
+            -resultBundlePath "$RUNNER_TEMP/Full.xcresult" \
             CODE_SIGNING_ALLOWED=NO
+      - name: Record simulator evidence
+        env:
+          SIMULATOR_ID: ${{ steps.simulator.outputs.id }}
+        run: python3 .github/scripts/record_evidence.py 27 "$SIMULATOR_ID"
+      - name: Upload simulator evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: simulator-27-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/evidence.json
+          if-no-files-found: error
+          retention-days: 30
 
   upload:
     name: Upload internal TestFlight build
