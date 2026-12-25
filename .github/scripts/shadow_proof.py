@@ -1,0 +1,212 @@
+"""Acquire read-only GitHub records for the protected simulator verifier."""
+
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from tempfile import TemporaryDirectory
+from urllib.parse import quote
+import zipfile
+import zlib
+
+import evidence
+import verify_evidence as verifier
+
+
+REPOSITORY = "jasontfox/funraid"
+ORIGIN = f"https://github.com/{REPOSITORY}.git"
+AUTH = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN")
+MIB = verifier.MIB
+require = verifier.require
+match = verifier.match
+
+
+def _read(command, limit, **kwargs):
+    with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          stdin=subprocess.DEVNULL, **kwargs) as process:
+        try:
+            data = process.stdout.read(limit + 1)
+            require(len(data) <= limit, "response exceeds size limit")
+            require(process.wait() == 0, "acquisition command failed")
+            return data
+        finally:
+            if process.returncode is None:
+                process.kill()
+
+
+def _download(path, limit):
+    return _read(["gh", "api", "--hostname", "github.com", "--allow-escape-sequences",
+                  f"repos/{REPOSITORY}/{path}"], limit)
+
+
+def api(path):
+    """Read one bounded repository-relative JSON response."""
+    return verifier.decode(_download(path, 8 * MIB))
+
+
+def _git(*args):
+    env = {
+        "PATH": os.environ.get("PATH", os.defpath),
+        "GIT_CONFIG_NOSYSTEM": "1",
+        "GIT_CONFIG_GLOBAL": os.devnull,
+        "GIT_TERMINAL_PROMPT": "0",
+    }
+    return _read(["git", "--no-replace-objects", "-c", "credential.helper=", *args],
+                 8 * MIB, env=env, cwd=evidence.ROOT)
+
+
+@contextmanager
+def _without_tokens():
+    tokens = {key: os.environ.pop(key) for key in AUTH if key in os.environ}
+    try:
+        yield
+    finally:
+        os.environ.update(tokens)
+
+
+def fetch(ref):
+    """Retrieve an immutable commit or numeric GitHub test merge without checkout."""
+    require(isinstance(ref, str)
+            and (verifier.git_id(ref) or re.fullmatch(r"refs/pull/[1-9][0-9]*/merge", ref)),
+            "invalid fetch ref")
+    _git("fetch", "--no-tags", "--no-recurse-submodules", "--no-auto-gc", ORIGIN, ref)
+    commit = _git("rev-parse", "--verify", "FETCH_HEAD^{commit}").decode("ascii").strip()
+    require(verifier.git_id(commit) and (not verifier.git_id(ref) or commit == ref),
+            "unexpected fetched commit")
+    return commit
+
+
+def _save_json(path, record):
+    data = json.dumps(record, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    require(len(data) <= 8 * MIB, "metadata exceeds size limit")
+    path.write_bytes(data)
+
+
+def _records(directory, path, key):
+    _save_json(directory / f"{key}.json", api(path))
+    return verifier.records(directory, key)
+
+
+def _unique_named(records, name):
+    selected = [record for record in records if record.get("name") == name]
+    require(len(selected) == 1 and verifier.positive(selected[0].get("id")),
+            "missing or ambiguous named record")
+    return selected[0]
+
+
+def _repo(repository):
+    match(repository, {"id": verifier.REPOSITORY_ID}, "unexpected repository")
+    match(repository["owner"], {"id": verifier.OWNER_ID}, "unexpected repository owner")
+
+
+def _historical_pr(run, commit, tree):
+    with _without_tokens():
+        parents = verifier.merge_parents(commit)
+    require(len(parents) == 3 and parents[0] == commit and parents[2] == run["head_sha"]
+            and all(verifier.git_id(parent) for parent in parents), "unexpected merge parents")
+    _, base, head = parents
+    record = api(f"git/commits/{commit}")
+    match(record, {"sha": commit}, "unexpected GitHub commit")
+    match(record["tree"], {"sha": tree}, "unexpected GitHub tree")
+    require([parent["sha"] for parent in record["parents"]] == [base, head],
+            "unexpected GitHub parents")
+
+    branch = run["head_branch"]
+    query = quote(f"jasontfox:{branch}", safe="")
+    prs = api(f"pulls?state=all&base=develop&head={query}&per_page=100")
+    require(type(prs) is list and len(prs) < 100, "incomplete historical PR records")
+    matches = [pr for pr in prs if pr["base"]["sha"] == base and pr["head"]["sha"] == head
+               and pr["base"]["ref"] == "develop" and pr["head"]["ref"] == branch]
+    require(len(matches) == 1, "missing or ambiguous historical PR")
+    pr = matches[0]
+    require(verifier.positive(pr["number"]), "invalid historical PR number")
+    match(pr["user"], {"login": "jasontfox", "id": verifier.OWNER_ID}, "unexpected PR author")
+    for side in ("base", "head"):
+        _repo(pr[side]["repo"])
+    associated = run["pull_requests"]
+    require(type(associated) is list
+            and (not associated or [item["number"] for item in associated] == [pr["number"]]),
+            "unexpected run PR association")
+    return base, head
+
+
+def _checkout(log, interval):
+    messages = verifier.step_log(verifier.log_lines(log), interval)
+    outputs = [messages[index + 1] for index, message in enumerate(messages[:-1])
+               if verifier.CHECKOUT_COMMAND.fullmatch(message)]
+    require(len(outputs) == 1 and verifier.git_id(outputs[0]), "invalid logged checkout")
+    return fetch(outputs[0])
+
+
+def _proof(run, lane, commit, base, head, directory):
+    now = datetime.now(timezone.utc)
+    run_id, attempt = run["id"], run["run_attempt"]
+    require(verifier.positive(run_id) and verifier.positive(attempt), "invalid run or attempt")
+    endpoint = f"actions/runs/{run_id}"
+    match(run, {
+        **verifier.SUCCESS, "workflow_id": verifier.WORKFLOW_IDS[lane],
+        "path": evidence.WORKFLOWS[lane],
+    }, "unexpected run")
+    _repo(run["repository"])
+    _repo(run["head_repository"])
+    for field in ("actor", "triggering_actor"):
+        match(run[field], {"login": "jasontfox"}, "unexpected workflow actor")
+    require(verifier.git_id(run["head_sha"]), "invalid run head")
+    is_pr = run["event"] == "pull_request"
+    require(is_pr or (lane == "27" and run["event"] == "push"
+                      and run["head_branch"] == "develop"), "unexpected run event")
+
+    _save_json(directory / "run.json", run)
+    jobs = _records(directory, f"{endpoint}/attempts/{attempt}/jobs?per_page=100", "jobs")
+    job_id = _unique_named(jobs, verifier.JOB_NAMES[lane])["id"]
+    start, end, steps = verifier.verify_job(jobs, run, lane, now)
+    log = _download(f"actions/jobs/{job_id}/logs", 64 * MIB)
+    (directory / "job.log").write_bytes(log)
+
+    historical = commit is None
+    if historical:
+        require(base is None and head is None, "incomplete proof identity")
+        commit = _checkout(log, steps[verifier.CHECKOUT]) if is_pr else fetch(run["head_sha"])
+    with _without_tokens():
+        tree = evidence.identity(commit)["tree"]
+    require(verifier.git_id(tree), "invalid tested tree")
+    if historical and is_pr:
+        base, head = _historical_pr(run, commit, tree)
+
+    artifacts = _records(directory, f"{endpoint}/artifacts?per_page=100", "artifacts")
+    evidence_name = f"simulator-{lane}-{attempt}"
+    archives = [(evidence_name, "evidence.zip", MIB, 30)]
+    if lane == "26":
+        archives.append((f"ios-26-action-buttons-{attempt}", "images.zip", 8 * MIB, 7))
+    for name, filename, limit, retention in archives:
+        artifact, _ = verifier.verify_artifact(artifacts, name, run, (start, end), now, retention)
+        require(artifact["size_in_bytes"] <= limit, "artifact exceeds size limit")
+        (directory / filename).write_bytes(_download(f"actions/artifacts/{artifact['id']}/zip", limit))
+
+    with _without_tokens():
+        verified = verifier.verify(lane, commit, directory, base, head)
+    require(verified == (run_id, attempt), "unexpected verified run")
+    artifact, digest = verifier.verify_artifact(artifacts, evidence_name, run, (start, end), now, 30)
+    manifest = verifier.decode(verifier.read_archive(
+        directory / "evidence.zip", {"evidence.json"}, MIB, artifact, digest)["evidence.json"])
+    require(api(endpoint) == run, "run changed while verifying proof")
+    return {
+        "commit": commit, "tree": tree, "job_id": job_id, "images": manifest["images"],
+        "cases": {
+            name: [[case["id"], case["outcome"]] for case in suite["cases"]]
+            for name, suite in manifest["suites"].items()
+        },
+    }
+
+
+def proof(run, lane, commit=None, base=None, head=None):
+    """Return the verified tested tree, job and comparable simulator results."""
+    try:
+        with TemporaryDirectory(prefix="ci-shadow-") as private:
+            return _proof(run, lane, commit, base, head, Path(private))
+    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, OSError,
+            subprocess.SubprocessError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
+        raise ValueError("Simulator proof unavailable") from None
