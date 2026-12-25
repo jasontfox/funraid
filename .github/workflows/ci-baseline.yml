@@ -1,0 +1,136 @@
+name: CI baseline measurement
+
+on:
+  pull_request:
+    types: [opened]
+    branches: [develop]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    if: >-
+      github.repository == 'jasontfox/funraid' &&
+      github.event.pull_request.base.repo.full_name == 'jasontfox/funraid' &&
+      github.event.pull_request.head.repo.full_name == 'jasontfox/funraid' &&
+      github.event.pull_request.base.ref == 'develop' &&
+      github.event.pull_request.head.ref == 'feature/ci-baseline' &&
+      github.event.pull_request.user.login == 'jasontfox' &&
+      github.actor == 'jasontfox' &&
+      github.run_attempt == '1'
+    name: iOS ${{ matrix.os }} baseline (${{ matrix.replica }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [26, 27]
+        replica: [1, 2, 3]
+        include:
+          - os: 26
+            runner: macos-26
+            developer: /Applications/Xcode_26.6.app/Contents/Developer
+          - os: 27
+            runner: xcode-27
+            developer: /Applications/Xcode_27.2.app/Contents/Developer
+    env:
+      DEVELOPER_DIR: ${{ matrix.developer }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Verify the exact candidate and frozen inputs
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          test "$(git rev-list --parents -n 1 HEAD)" = "$GITHUB_SHA $PR_BASE_SHA $PR_HEAD_SHA"
+          python3 - <<'PY'
+          import os
+          import subprocess
+
+          starting_commit = "08ec116ce951ddd6d13ba9ba498b059975a1fde4"
+          allowed_paths = {
+              b".github/scripts/baseline_check.py",
+              b".github/scripts/baseline_measure.py",
+              b".github/scripts/test_baseline_check.py",
+              b".github/workflows/ci-baseline.yml",
+              b"docs/designs/ci-baseline-cases.json",
+              b"docs/designs/ci-baseline-results.md",
+              b"docs/designs/ci-baseline.md",
+          }
+          for commit in ("HEAD", os.environ["PR_BASE_SHA"], os.environ["PR_HEAD_SHA"]):
+              changed = subprocess.check_output([
+                  "git", "diff", "--no-renames", "--name-only", "-z", starting_commit, commit,
+              ])
+              unexpected = set(changed.split(b"\0")) - allowed_paths - {b""}
+              if unexpected:
+                  raise SystemExit(f"Unexpected changes against the frozen tree in {commit}: {sorted(unexpected)!r}")
+          PY
+      - name: Run offline baseline checks
+        run: python3 -m unittest discover -s .github/scripts -p test_baseline_check.py
+      - name: Select an iOS 26 iPhone
+        id: simulator26
+        if: matrix.os == 26
+        run: |
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          grep -Fxq 'Xcode 26.6' <<< "$xcode_version"
+          simulator_id="$(xcrun simctl list devices available --json | python3 -c '
+          import json
+          import sys
+
+          devices = json.load(sys.stdin)["devices"]
+          candidates = [
+              (tuple(map(int, runtime.rsplit(".iOS-", 1)[1].split("-"))), device)
+              for runtime, entries in devices.items()
+              if runtime.startswith("com.apple.CoreSimulator.SimRuntime.iOS-26-")
+              for device in entries
+              if device["isAvailable"] and device["name"].startswith("iPhone")
+          ]
+          if not candidates:
+              sys.exit("No available iOS 26 iPhone simulator")
+          version, device = max(candidates, key=lambda pair: (pair[0], pair[1]["name"] == "iPhone 17e"))
+          device_name = device["name"]
+          os_version = ".".join(map(str, version))
+          print(f"Selected {device_name} on iOS {os_version}", file=sys.stderr)
+          print(device["udid"])
+          ')"
+          echo "id=$simulator_id" >> "$GITHUB_OUTPUT"
+      - name: Select an iOS 27.2 iPhone 17e
+        id: simulator27
+        if: matrix.os == 27
+        run: |
+          xcode_version="$(xcodebuild -version)"
+          printf '%s\n' "$xcode_version"
+          grep -Fxq 'Build version 27B52' <<< "$xcode_version"
+          sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+          printf 'iOS SDK %s\n' "$sdk_version"
+          test "$sdk_version" = '27.2'
+          simulator_id="$(python3 .github/scripts/testflight-simulator.py)"
+          echo "id=$simulator_id" >> "$GITHUB_OUTPUT"
+      - name: Measure cold and warm simulator tests
+        id: measurement
+        env:
+          IOS_LANE: ${{ matrix.os }}
+          SIMULATOR_ID: ${{ steps.simulator26.outputs.id || steps.simulator27.outputs.id }}
+        run: |
+          mkdir "$RUNNER_TEMP/baseline"
+          python3 .github/scripts/baseline_measure.py "$IOS_LANE" "$SIMULATOR_ID" "$RUNNER_TEMP/baseline"
+      - name: Upload sanitized baseline results
+        if: ${{ !cancelled() && (steps.measurement.outcome == 'success' || steps.measurement.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: baseline-${{ matrix.os }}-${{ matrix.replica }}
+          path: |
+            ${{ runner.temp }}/baseline/*.json
+            ${{ runner.temp }}/baseline/*.png
+          if-no-files-found: error
+          retention-days: 7
