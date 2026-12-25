@@ -11,5 +11,7 @@ The app sends an argument-free `refreshDockerDigests` request using the saved co
 | File | Blocker | Major | Nit |
 | --- | --- | --- | --- |
 | docs/designs/funraid-docker-detail-check.md | 0 | 2 | 3 |
+| docs/designs/funraid-docker-detail-check-implementation-plan.md | 0 | 7 | 5 |
 
 C1 and C3 in User journey define orphaned, missing and unavailable states. C2 in Existing operation and constraints enumerates sheet phases. D1 in Acceptance covers replacement IDs. S1 in Alternatives considered explains reuse.
+See [implementation readiness](implementation_readiness_report.md) for the verification and delivery changes.
