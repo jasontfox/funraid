@@ -1,0 +1,38 @@
+name: CI shadow observation
+
+on:
+  workflow_run:
+    workflows: [Internal TestFlight, iOS 26 tests]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Release pull request number
+        required: true
+        type: string
+      head:
+        description: Full release pull request head SHA
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+jobs:
+  observe:
+    if: github.repository == 'jasontfox/funraid' && github.ref == 'refs/heads/main' && github.ref_protected
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Check evidence fixtures
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py'
+      - name: Observe simulator decisions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -B .github/scripts/ci_shadow.py
