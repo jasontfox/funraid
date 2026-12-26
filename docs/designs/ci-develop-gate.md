@@ -12,9 +12,18 @@ During the develop pilot, a read-only Linux job will choose tests for develop PR
 
 Add main to the pull_request branches of Internal TestFlight. On main accept only release/* heads. Reject other main candidates during the pilot before scheduling any Mac job. On both PR targets and develop pushes select iOS 26 and 27 independently. Each lane whose evidence is missing runs its existing full job.
 
-Require the canonical repository jasontfox/funraid and a current protected base. Both actor and triggering actor must be jasontfox. Only jasontfox may author a PR, and its head repository must also be jasontfox/funraid. Verify workflow ID 456963401 and path, run ID, event, latest attempt and latest matching run. For a PR verify the unique open PR, current base and head, live synthetic merge with those ordered parents and exact checkout SHA. For a push require the current protected develop tip. Compare the complete Git tree including modes. Repeat these checks in the gate.
+- Require the canonical repository jasontfox/funraid and a current protected base.
+- Check run.actor.login and run.triggering_actor.login independently for jasontfox. Separately require PR user.login jasontfox and head.repo.full_name jasontfox/funraid.
+- Verify workflow ID 456963401 and path, run ID, event, latest attempt and latest matching run.
+- For a PR verify the unique open PR, current base and head, live synthetic merge with those ordered parents and exact checkout SHA.
+- For a push require the current protected develop tip.
+- Compare the complete Git tree including modes. Repeat these checks in the gate.
 
-Before any reuse, require the candidate policy to match protected main and the PR base. Compare the [evidence policy](ci-evidence.md) covering workflows, scripts, test inputs, inventory and project. Ignore only mechanically proven edits to the existing two app marketing and build number settings when classifying policy. Retain the raw project file in the tree and proof digest. A new version therefore needs fresh PR tests. Changes to protected policy force both lanes fresh and require the owner’s single current-head acknowledgement on the PR. A push with policy differing from main always runs both jobs. Repository owner jasontfox must include precisely one line `CI policy reviewed: <sha>` in the PR body, substituting the full lowercase 40-character head SHA. Check again before merging.
+Before any reuse, require the candidate policy to match protected main and the PR base. Compare the [evidence policy](ci-evidence.md) covering workflows, scripts, test inputs, inventory and project.
+
+Ignore only mechanically proven edits to the existing two app marketing and build number settings when classifying policy. Retain the raw project file in the tree and proof digest. A new version therefore needs fresh PR tests.
+
+Changes to protected policy force both lanes fresh and require the owner’s single current-head acknowledgement on the PR. A push with policy differing from main always runs both jobs. Repository owner jasontfox must include precisely one line `CI policy reviewed: <sha>` in the PR body, substituting the full lowercase 40-character head SHA. Check again before merging.
 
 ### Select and verify
 
@@ -30,7 +39,7 @@ Candidate jobs have read-only permissions, no environment, no persisted credenti
 
 - GitHub can delay job logs. Use bounded reads and a short bounded wait for completed fresh jobs. Fail closed on missing evidence. A full new attempt must repeat selection and cannot carry a previous job.
 - Version normalization must reject any additional project diff, changed mode, missing setting, inconsistent pair or malformed value. Reuse still requires identical raw trees.
-- The two new jobs will be skipped on dispatch. GitHub can still include them in the attempt history that the current rerun guard checks against an exact list of names. Accept only these two additional names when completed and skipped with no assigned runner and no steps. Executed or malformed histories must still block. Keep upload reachable only through the existing guarded develop dispatch. Owner delivery remains on hold.
+- The two new jobs will be skipped on dispatch. GitHub can still include them in the attempt history that the current rerun guard checks against an exact list of names. Accept only these two additional names when completed and skipped with no assigned runner and no steps. Executed or malformed histories must still block. Keep upload reachable only through the existing guarded develop dispatch. Only a separate owner authorization can start live delivery.
 
 ## Alternatives and recovery
 
@@ -54,19 +63,46 @@ Use feature/ci-develop-gate for the first PR. All script paths below are relativ
 
 Expose select(env), gate(env), and observe(run) in ci_gate.py. The CLI accepts select or gate. Catch invalid input and acquisition errors at the boundary, emit only fixed failure codes, return nonzero on failure. Emit summaries to stdout and GITHUB_STEP_SUMMARY. Successful observe returns a list of safe summary lines, raising ValueError on rejection. A local import of ci_gate in the observer during activation avoids a module cycle at startup.
 
-Use GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT to fetch actions/runs/ID for selection and gate. Validate through ci_shadow.run_identity, latest and the active run conditions above. Match repository, GITHUB_EVENT_NAME, GITHUB_SHA and local HEAD. For observe require a completed successful current run and protected checkout through ci_shadow.completion and trusted_main. Resolve branch_tip and fetch for protected main and develop. For a PR query the unique open same-repository head across bases, then use pull_target with the branch for develop and without for release/* to main. Require the base tip protected. For push require develop head and commit. Compare base and protected main to the candidate via same_policy. Re-read run, latest attempt, target and main before returning. The protected observer requires same_policy against main regardless of acknowledgement.
+#### Resolve identities
 
-During staging change ci_shadow.py pull_target to use same_policy for acknowledgement and branch_tip to require protection on develop too. Update test_evidence_shadow.py mocks and include a missing protection case. Assign these files to the selection builder. Preserve manual and historical behavior. For policy drift before promotion, the owner verifies the fresh records offline with the protected verifier files at the reviewed candidate checkout. Confirm the running verifier scripts match protected main before activation proof collection. Never import candidate code into protected observation.
+- Use GITHUB_RUN_ID and GITHUB_RUN_ATTEMPT to fetch actions/runs/ID for selection and gate. Validate through ci_shadow.run_identity, latest and the active run conditions above.
+- Match repository, GITHUB_EVENT_NAME, GITHUB_SHA and local HEAD.
+- For protected observation, ci_shadow.observe(envelope, env, started) calls trusted_main(env), passes the refreshed API dictionary returned by completion(envelope) to ci_gate.observe(run), and checks trusted_main(env) again before returning (0, lines). The gate module requires completed success. It uses run creation time as its cutoff and needs no event, environment or start argument. Leave the manual path unchanged.
+- Resolve branch_tip and fetch for protected main and develop. For a PR query the unique open same-repository head across bases, then use pull_target with the branch for develop and without for release/* to main. Require the base tip protected. For push require develop head and commit.
+- Compare base and protected main to the candidate via same_policy. Re-read run, latest attempt, target and main before returning. The protected observer requires same_policy against main regardless of acknowledgement.
 
-For fresh decisions emit fresh. For reused decisions emit RUN.ATTEMPT.JOB using canonical positive decimal IDs. Write lane26 and lane27 to GITHUB_OUTPUT. Use a single workflow_runs("status=success") snapshot. Pass it into ci_shadow.source_match through an optional runs argument. Allow 26 develop pushes as historical sources only when a real successful job verifies. Reject malformed identities. On history lookup failure use fresh. Never search when policy changed. Limit sources to the eligible events, cutoff and raw tree defined above.
+#### Stage and verify policy changes
 
-Gate receives decisions through LANE26 and LANE27. Read actions/runs/ID/attempts/N/jobs?per_page=100 and check complete list and exact run, attempt, head, name, status and conclusion of selector and both simulator jobs. Require selector success. Fresh requires proof with current tuple, explicit commit and PR parents when applicable. Retry proof reads at most three times with ten-second intervals for log availability. Never retry the job. Reuse requires a skipped job with no assigned runner or steps and a successful source in the bounded snapshot. Re-fetch and verify the specified original job, run, attempt, cutoff, event and exact tree. Forbid self-reference, policy changes and partial reruns. Emit one machine-readable stdout line per verified lane, exactly FUNRAID_PROOF followed by a space, lane, space and decision. Include job links in human summaries.
+During staging change ci_shadow.py pull_target to use same_policy for acknowledgement and branch_tip to require protection on develop too. Update test_evidence_shadow.py mocks and include a missing protection case. Assign these files to the selection builder. Preserve manual and historical behavior.
 
-For protected observe require both Linux jobs and the two expected simulator records at the exact attempt. Read at most 8 MiB of the successful gate job log via shadow_proof._download. Strip timestamps using verify_evidence.log_lines. Require exactly one valid marker per lane and no malformed markers. Independently repeat the gate checks using completed proofs without the current exception. Verify selection and gate identity again before reporting. Test mixed, all-fresh and all-reused outcomes, source expiration, wrong tree, incomplete history, duplicate marker, stale head, foreign PR, unauthorized main head, policy drift, missing acknowledgement and failed jobs.
+Before activation reaches main, expect the old advisory observer to reject reuse on the activation PR and push. A difference from the trusted checkout fails evidence.identity with invalid_current_policy before source matching. A change relative only to the PR base forces Fresh when policy already matches trusted main. It may reject a main PR as an unsupported target. Do not accept reuse at this stage. Require the owner acknowledgement, two independently verified fresh proofs, the successful candidate gate and the exact tested tree at merge. Require a successful gate and protected verification of both skipped lanes on the sync PR before merging it. Then require the same outcome independently on the resulting develop push before continuing.
+
+For policy drift before promotion, the owner verifies the fresh records offline with the protected verifier files at the reviewed candidate checkout. Confirm the running verifier scripts match protected main before activation proof collection. Never import candidate code into protected observation.
+
+#### Select jobs
+
+- For fresh decisions emit fresh. For reused decisions emit RUN.ATTEMPT.JOB using canonical positive decimal IDs. Write lane26 and lane27 to GITHUB_OUTPUT.
+- Use a single workflow_runs("status=success") snapshot. Pass it into ci_shadow.source_match through an optional runs argument.
+- Allow 26 develop pushes as historical sources only when a real successful job verifies. Reject malformed identities. On history lookup failure use fresh. Never search when policy changed. Limit sources to the eligible events, cutoff and raw tree defined above.
+
+#### Verify jobs
+
+- Gate receives decisions through LANE26 and LANE27. Read actions/runs/ID/attempts/N/jobs?per_page=100 and check complete list and exact run, attempt, head, name, status and conclusion of selector and both simulator jobs. Require selector success.
+- Fresh requires proof with current tuple, explicit commit and PR parents when applicable. Retry proof reads at most three times with ten-second intervals for log availability. Never retry the job.
+- Reuse requires a skipped job with no assigned runner or steps and a successful source in the bounded snapshot. Re-fetch and verify the specified original job, run, attempt, cutoff, event and exact tree. Forbid self-reference, policy changes and partial reruns.
+- Emit one machine-readable stdout line per verified lane, exactly FUNRAID_PROOF followed by a space, lane, space and decision. Include job links in human summaries.
+
+#### Check completed runs from protected main
+
+- Require both Linux jobs and the two expected simulator records at the exact attempt.
+- Read at most 8 MiB of the successful gate job log via shadow_proof._download. Strip timestamps using verify_evidence.log_lines. Require exactly one valid marker per lane and no malformed markers.
+- Independently repeat the gate checks using completed proofs without the current exception. Verify selection and gate identity again before reporting.
+
+Test mixed, all-fresh and all-reused outcomes, source expiration, wrong tree, incomplete history, duplicate marker, stale head, foreign PR, unauthorized main head, policy drift, missing acknowledgement and failed jobs.
 
 ### 3. Activation after protected reader promotion
 
-After the first PR reaches main and sync completes, branch feature/ci-activate-gate from refreshed main. The workflow builder edits .github/workflows/internal-testflight.yml. Add main to pull_request branches. Add jobs select and gate on ubuntu-latest with 15-minute limits, the names above, and only contents, actions and pull-requests read. Use the existing pinned checkout at github.sha without persisted credentials and fetch-depth 0. Run the offline suite before selection without a token. Pass GH_TOKEN only to the respective Python command. Expose selection outputs as job outputs. Gate uses always() on PRs and pushes, depends on select, test and test26, and reads the two decisions through environment variables. Both Mac jobs need select and require !cancelled() and successful selection with fresh for their lane. Allow test also for dispatch when select is skipped. Keep gate and select skipped on dispatch. Preserve upload guards and test steps.
+After the first PR reaches main and sync completes, branch feature/ci-activate-gate from refreshed main. The workflow builder edits .github/workflows/internal-testflight.yml. Add main to pull_request branches. Add jobs select and gate on ubuntu-latest with 15-minute limits. Name select “Select simulator coverage” and gate “Verify simulator coverage”. Grant only contents, actions and pull-requests read. Use the existing pinned checkout at github.sha without persisted credentials and fetch-depth 0. Run the offline suite before selection without a token. Pass GH_TOKEN only to the respective Python command. Expose selection outputs as job outputs. Gate uses always() on PRs and pushes, depends on select, test and test26, and reads the two decisions through environment variables. Both Mac jobs need select and require !cancelled() and successful selection with fresh for their lane. Allow test also for dispatch when select is skipped. Keep gate and select skipped on dispatch. Preserve upload guards and test steps.
 
 In parallel the observer builder edits ci_shadow.py and test_evidence_shadow.py. Route completed PR and push runs through ci_gate.observe after completion checks. Preserve the manual route and test coverage of legacy comparison functions still in use. The history tester updates testflight-rerun.py and test_evidence_parity.py to apply the existing skipped compatibility job checks to both new Linux names and reject malformed, duplicate and possibly executed histories.
 
