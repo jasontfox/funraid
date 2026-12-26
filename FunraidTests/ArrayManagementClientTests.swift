@@ -111,16 +111,19 @@ final class ArrayManagementClientTests: XCTestCase {
     }
 
     func testDeadlineCancelsPartialDashboardBody() async throws {
-        let client = client(with: [.init(code: 200, body: Data("{\"data\":".utf8), incomplete: true)])
+        let probe = ArrayTransportFixture.CancellationProbe()
+        let client = client(with: [.init(code: 200, body: Data("{\"data\":".utf8), cancellation: probe)])
         do {
             _ = try await client.dashboard(for: profile, deadline: .init(seconds: 0.2))
             XCTFail("Expected request to expire")
         } catch {
             XCTAssertEqual(error as? UnraidError, .timedOut)
         }
-        for _ in 0..<30 where ArrayTransportFixture.cancellations == 0 { try await Task.sleep(for: .milliseconds(10)) }
+        for _ in 0..<30 where !probe.isStopped {
+            try await Task.sleep(for: .milliseconds(10))
+        }
         XCTAssertEqual(ArrayTransportFixture.requests.count, 1)
-        XCTAssertEqual(ArrayTransportFixture.cancellations, 1)
+        XCTAssertTrue(probe.isStopped)
     }
 
     private func client(with replies: [ArrayTransportFixture.Reply]) -> UnraidClient {
@@ -132,10 +135,18 @@ final class ArrayManagementClientTests: XCTestCase {
 }
 
 private final class ArrayTransportFixture: URLProtocol, @unchecked Sendable {
+    final class CancellationProbe: Sendable {
+        private let stopped = Mutex(false)
+
+        var isStopped: Bool { stopped.withLock { $0 } }
+
+        func markStopped() { stopped.withLock { $0 = true } }
+    }
+
     struct Reply {
         let code: Int
         let body: Data
-        var incomplete = false
+        var cancellation: CancellationProbe? = nil
     }
 
     struct Request {
@@ -149,13 +160,12 @@ private final class ArrayTransportFixture: URLProtocol, @unchecked Sendable {
     private struct State {
         var replies: [Reply] = []
         var requests: [Request] = []
-        var cancellations = 0
     }
 
     private static let state = Mutex(State())
+    private let cancellation = Mutex<CancellationProbe?>(nil)
 
     static var requests: [Request] { state.withLock { $0.requests } }
-    static var cancellations: Int { state.withLock { $0.cancellations } }
 
     static func reset(_ replies: [Reply]) { state.withLock { $0 = State(replies: replies) } }
 
@@ -185,12 +195,16 @@ private final class ArrayTransportFixture: URLProtocol, @unchecked Sendable {
             client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
             return
         }
+        cancellation.withLock { $0 = reply.cancellation }
         client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
         client?.urlProtocol(self, didLoad: reply.body)
-        if !reply.incomplete {
+        if reply.cancellation == nil {
             client?.urlProtocolDidFinishLoading(self)
         }
     }
 
-    override func stopLoading() { Self.state.withLock { $0.cancellations += 1 } }
+    override func stopLoading() {
+        let probe = cancellation.withLock { $0 }
+        probe?.markStopped()
+    }
 }
