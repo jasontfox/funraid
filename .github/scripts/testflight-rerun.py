@@ -4,7 +4,7 @@ import os
 import re
 import sys
 
-from ci_shadow import DATA_ERRORS, REPOSITORY, WORKFLOW_ID, WORKFLOW_PATH, repository
+from ci_shadow import DATA_ERRORS, REPOSITORY, WORKFLOW_ID, WORKFLOW_PATH, branch_tip, repository
 from shadow_proof import api
 from verify_evidence import git_id, match, positive, require
 
@@ -84,7 +84,7 @@ def dispatch_history(head_sha, run_id, attempt):
     for run in complete_list(records, "workflow_runs"):
         match(run, {
             "workflow_id": WORKFLOW_ID, "path": WORKFLOW_PATH,
-            "event": "workflow_dispatch", "head_sha": head_sha,
+            "event": "workflow_dispatch", "head_sha": head_sha, "head_branch": "main",
         }, "history_run_identity")
         repository(run["repository"])
         repository(run["head_repository"])
@@ -93,7 +93,7 @@ def dispatch_history(head_sha, run_id, attempt):
                 "history_run_duplicate_or_invalid")
         if identifier == run_id:
             match(run, {
-                "run_attempt": attempt, "head_branch": "develop", "status": "in_progress",
+                "run_attempt": attempt, "status": "in_progress",
                 "conclusion": None,
             }, "history_current_run")
         else:
@@ -106,20 +106,25 @@ def dispatch_history(head_sha, run_id, attempt):
 
 def check_history(env):
     match(env, {
-        "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF": "refs/heads/develop",
+        "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF": "refs/heads/main",
+        "GITHUB_REF_PROTECTED": "true",
+        "GITHUB_WORKFLOW_REF": f"{REPOSITORY}/{WORKFLOW_PATH}@refs/heads/main",
         "GITHUB_EVENT_NAME": "workflow_dispatch",
     }, "history_environment")
     head_sha = env["GITHUB_SHA"]
+    match(env, {"GITHUB_WORKFLOW_SHA": head_sha}, "history_workflow_revision")
     run_id, attempt = (env[key] for key in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT"))
     require(git_id(head_sha) and all(re.fullmatch(r"[1-9][0-9]{0,18}", value)
                                     for value in (run_id, attempt)), "history_current_identity")
     run_id, attempt = int(run_id), int(attempt)
+    require(branch_tip("main") == head_sha, "history_main_tip")
     runs = dispatch_history(head_sha, run_id, attempt)
     for identifier, (latest, _, _) in runs.items():
         prior_attempts = attempt - 1 if identifier == run_id else latest
         for previous in range(1, prior_attempts + 1):
             check_attempt(identifier, head_sha, previous)
     require(dispatch_history(head_sha, run_id, attempt) == runs, "history_changed")
+    require(branch_tip("main") == head_sha, "history_main_tip")
 
 
 def main():

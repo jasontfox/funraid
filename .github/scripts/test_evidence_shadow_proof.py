@@ -10,6 +10,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 import shadow_proof as proof
+from test_evidence import different_trusted_policy
 from test_evidence_verifier import ATTEMPT, BASE, HEAD, NOW, RUN, Fixture, zip_bytes
 import verify_evidence as verifier
 
@@ -73,7 +74,7 @@ class ProofFixture:
         fixture.run["head_repository"] = repository
         self.pr = {
             "number": 99, "state": "closed", "user": {"login": "jasontfox", "id": 4161622},
-            "base": {"ref": "develop", "sha": BASE, "repo": repository},
+            "base": {"ref": "main", "sha": BASE, "repo": repository},
             "head": {"ref": fixture.run["head_branch"], "sha": HEAD, "repo": repository},
         }
         self.commit_record = {
@@ -104,7 +105,7 @@ class ProofFixture:
         if endpoint == "pulls":
             params = parse_qs(url.query)
             self.assertEqual(params["state"], ["all"])
-            self.assertEqual(params["base"], ["develop"])
+            self.assertEqual(params["base"], ["main"])
             self.assertEqual(params["head"], [f"jasontfox:{fixture.run['head_branch']}"])
             return self.prs
         self.fail(f"Unexpected API call {path}")
@@ -118,7 +119,7 @@ class ProofFixture:
                 return self.fixture.archives[kind]
         self.fail(f"Unexpected download {path}")
 
-    def verify_fixture(self, lane, commit, directory, base=None, head=None, *, current=None):
+    def verify_fixture(self, lane, commit, directory, base=None, head=None, *, current=None, reviewed_commit=None):
         directory = Path(directory)
         self.verified_dirs.append(directory)
         self.assertEqual((lane, commit), (self.fixture.lane, self.fixture.commit))
@@ -126,7 +127,8 @@ class ProofFixture:
         self.assertNotIn("GH_TOKEN", os.environ)
         self.assertNotEqual(directory, self.directory)
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-        return self.verify(lane, commit, directory, base, head, now=NOW, current=current)
+        return self.verify(lane, commit, directory, base, head, now=NOW, current=current,
+                           reviewed_commit=reviewed_commit)
 
     def collect(self, **kwargs):
         fixture = self.fixture
@@ -168,6 +170,27 @@ class ProofTests(ProofFixture, unittest.TestCase):
             ("actions/artifacts/456/zip", 8 * verifier.MIB),
         ])
 
+    def test_historical_pr_cannot_resolve_to_develop(self):
+        self.prepare()
+        self.pr["base"]["ref"] = "develop"
+        with self.assertRaises(ValueError):
+            self.collect()
+
+    def test_reviewed_policy_can_only_be_read_with_exact_explicit_parents(self):
+        fixture = self.prepare("27")
+        inputs = {"commit": fixture.commit, "base": BASE, "head": HEAD}
+        with patch.object(proof.evidence, "_git", side_effect=different_trusted_policy):
+            with self.assertRaises(ValueError):
+                self.collect(**inputs)
+            with self.assertRaises(ValueError):
+                self.collect(**inputs, reviewed_commit=BASE)
+            with self.assertRaises(ValueError):
+                self.collect(reviewed_commit=fixture.commit)
+            with self.assertRaises(ValueError):
+                self.collect(**dict(inputs, base=HEAD, head=BASE), reviewed_commit=fixture.commit)
+            result = self.collect(**inputs, reviewed_commit=fixture.commit)
+            self.assertEqual(result["commit"], fixture.commit)
+
     def test_current_pr_uses_supplied_merge_identity(self):
         fixture = self.prepare("27")
         self.assertEqual(
@@ -182,13 +205,13 @@ class ProofTests(ProofFixture, unittest.TestCase):
         self.assertEqual(result["images"], {})
         self.assertEqual(set(result["cases"]), {"full"})
 
-    def test_dispatch_uses_only_an_explicit_develop_commit_without_pr_parents(self):
+    def test_dispatch_uses_only_an_explicit_main_commit_without_pr_parents(self):
         fixture = self.prepare("26", "workflow_dispatch")
         self.assertEqual(self.collect(commit=fixture.commit)["commit"], fixture.commit)
         for inputs in ({}, {"commit": BASE}, {"commit": fixture.commit, "base": BASE, "head": HEAD}):
             with self.subTest(inputs=inputs), self.assertRaises(ValueError):
                 self.collect(**inputs)
-        fixture.run["head_branch"] = "another-branch"
+        fixture.run["head_branch"] = "develop"
         with self.assertRaises(ValueError):
             self.collect(commit=fixture.commit)
 

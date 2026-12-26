@@ -17,6 +17,17 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=evidence.ROOT)
 
 
+READ_GIT = evidence._git
+
+
+def different_trusted_policy(*args):
+    if args == ("rev-parse", "HEAD"):
+        return b"0" * 40 + b"\n"
+    if args[:4] == ("ls-tree", "-r", "-z", "0" * 40):
+        return b"synthetic differing policy"
+    return READ_GIT(*args)
+
+
 def manifest_for(lane, identity):
     ids = evidence.inventory()
     names = ("full", "targeted") if lane == "26" else ("full",)
@@ -72,18 +83,12 @@ class EvidenceTests(unittest.TestCase):
                 evidence.identity(commit)
 
     def test_identity_compares_reported_paths_to_trusted_commit(self):
-        original_git = evidence._git
-
-        def git_with_different_trusted_policy(*args):
-            if args == ("rev-parse", "HEAD"):
-                return b"0" * 40 + b"\n"
-            if args[:4] == ("ls-tree", "-r", "-z", "0" * 40):
-                return b"synthetic differing policy"
-            return original_git(*args)
-
-        with patch.object(evidence, "_git", side_effect=git_with_different_trusted_policy):
+        with patch.object(evidence, "_git", side_effect=different_trusted_policy):
             with self.assertRaisesRegex(ValueError, "differ from the trusted checkout"):
                 evidence.identity(self.commit)
+            self.assertEqual(evidence.identity(self.commit, reviewed_commit=self.commit), self.identity)
+            with self.assertRaisesRegex(ValueError, "Reviewed commit differs"):
+                evidence.identity(self.commit, reviewed_commit="0" * 40)
 
     def test_valid_lanes(self):
         for lane, event in (("26", "pull_request"), ("26", "push"), ("26", "workflow_dispatch"),
@@ -93,6 +98,54 @@ class EvidenceTests(unittest.TestCase):
                 manifest = manifest_for(lane, self.identity)
                 manifest["event"] = event
                 evidence.validate(manifest, lane, self.commit)
+
+    def test_docs_diff_uses_paths_and_both_file_modes(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(evidence, "ROOT", Path(directory)):
+            root = evidence.ROOT
+            git("init", "-q")
+
+            def make_commit():
+                git("add", "-A")
+                git("-c", "user.name=Fixture", "-c", "user.email=fixture@example.com",
+                    "commit", "-qm", "fixture")
+                return git("rev-parse", "HEAD").decode().strip()
+
+            (root / "README.md").write_text("base")
+            base = make_commit()
+            self.assertFalse(evidence.docs_only(base, base))
+            (root / "README.md").unlink()
+            path = root / "docs/designs/new-doc.md"
+            path.parent.mkdir(parents=True)
+            path.write_text("addition")
+            docs = make_commit()
+            self.assertTrue(evidence.docs_only(base, docs))
+            (root / "CONTRIBUTING.md").write_text("contributing")
+            more_docs = make_commit()
+            self.assertTrue(evidence.docs_only(base, more_docs))
+
+            for name in ("AGENTS.md", "docs/designs/AGENTS.md", "docs/designs/nested/guide.md",
+                         "docs/designs/unicode–dash.md", "docs/designs/space guide.md",
+                         "docs/designs/tricky.md\nfile.md", "docs/designs/release.json"):
+                with self.subTest(path=name):
+                    invalid = root / name
+                    invalid.parent.mkdir(parents=True, exist_ok=True)
+                    invalid.write_text("not permitted")
+                    self.assertFalse(evidence.docs_only(base, make_commit()))
+                    invalid.unlink()
+                    make_commit()
+
+            path.chmod(0o755)
+            executable = make_commit()
+            self.assertFalse(evidence.docs_only(base, executable))
+            self.assertFalse(evidence.docs_only(executable, docs))
+            path.unlink()
+            path.symlink_to("../target")
+            self.assertFalse(evidence.docs_only(base, make_commit()))
+
+    def test_docs_diff_rejects_unfamiliar_raw_records(self):
+        for record in (b"malformed", b":100644 100644 x y R100\0README.md\0CONTRIBUTING.md\0"):
+            with self.subTest(record=record), patch.object(evidence, "_git", return_value=record):
+                self.assertFalse(evidence.docs_only(self.commit, self.commit))
 
     def test_disabled_scheme(self):
         self.assert_invalid_inventory(

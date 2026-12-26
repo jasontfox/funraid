@@ -152,9 +152,17 @@ def verify_run(run, lane, commit, base, head, *, current=None):
         require(merge_parents(commit) == [commit, base, head], "unexpected PR merge parents")
     else:
         require(run["event"] in ("push", "workflow_dispatch"), "unexpected workflow event")
-        require(git_id(commit), "invalid develop SHA")
+        require(git_id(commit), "invalid branch SHA")
         require(base is None and head is None, "PR parents supplied for a non-PR event")
-        match(run, {"head_branch": "develop", "head_sha": commit}, "unexpected develop SHA")
+        branch = "main" if run["event"] == "workflow_dispatch" else "develop"
+        match(run, {"head_branch": branch, "head_sha": commit}, "unexpected branch SHA")
+
+
+def verify_reviewed_run(run, commit, base, head, current, reviewed_commit):
+    require(current is None and run["event"] == "pull_request" and git_id(commit)
+            and reviewed_commit == commit and git_id(base) and git_id(head) and base != head,
+            "reviewed proof requires an exact completed PR merge")
+    match(run, SUCCESS, "unexpected reviewed workflow run")
 
 
 def step_names(lane):
@@ -292,11 +300,14 @@ def read_archive(path, names, limit, artifact, digest):
         return result
 
 
-def verify(lane, commit, directory, base=None, head=None, now=None, *, current=None):
+def verify(lane, commit, directory, base=None, head=None, now=None, *, current=None,
+           reviewed_commit=None):
     require(lane in WORKFLOW_IDS and git_id(commit), "invalid lane or commit")
     if now is None:
         now = datetime.now(timezone.utc)
     run = decode(read_limited(directory / "run.json", 8 * MIB))
+    if reviewed_commit is not None:
+        verify_reviewed_run(run, commit, base, head, current, reviewed_commit)
     verify_run(run, lane, commit, base, head, current=current)
     start, end, steps = verify_job(
         records(directory, "jobs"), run, lane, now,
@@ -314,7 +325,7 @@ def verify(lane, commit, directory, base=None, head=None, now=None, *, current=N
     match(manifest, {
         "workflow": run["path"], "event": run["event"], "run_id": run["id"], "attempt": attempt,
     }, "manifest does not match the run")
-    evidence.validate(manifest, lane, commit)
+    evidence.validate(manifest, lane, commit, reviewed_commit=reviewed_commit)
     if lane == "26":
         name = f"ios-26-action-buttons-{attempt}"
         artifact, digest = verify_artifact(artifacts, name, run, (start, end), now, 7)
