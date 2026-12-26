@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import publisher
-from test_evidence_shadow import HEAD, MAIN, NEXT_MERGE, OLD_HEAD, WHEN, ShadowFixture
+from test_evidence_shadow import BASE, HEAD, MAIN, MERGE, NEXT_MERGE, OLD_HEAD, WHEN, ShadowFixture
 
 
 class PublisherTests(ShadowFixture, unittest.TestCase):
@@ -16,6 +16,22 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.lines = ["- Verified coverage"]
         self.gate = self.patch(publisher.ci_gate, "observe", return_value=self.lines)
         self.transport = self.patch(publisher, "_read", side_effect=self.status_response)
+        self.selector = {
+            "id": 100, "name": publisher.ci_gate.SELECT, "run_id": 10,
+            "run_attempt": 1, "head_sha": HEAD, "status": "completed",
+            "started_at": WHEN, "completed_at": WHEN,
+            "steps": [{"name": publisher.CHECKOUT, **publisher.SUCCESS,
+                       "started_at": WHEN, "completed_at": WHEN}],
+        }
+        self.log = self.patch(publisher, "_download", return_value=self.checkout_log(MERGE))
+
+    def reply(self, path):
+        if path == "actions/runs/10/attempts/1/jobs?per_page=100":
+            return {"total_count": 1, "jobs": [self.selector]}
+        return super().reply(path)
+
+    def checkout_log(self, commit):
+        return f"{WHEN} [command]/usr/bin/git log -1 --format=%H\n{WHEN} {commit}\n".encode()
 
     def git_record(self, action, *args):
         if action == "rev-parse":
@@ -136,6 +152,35 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.assertEqual(self.publish()[0], 1)
         self.transport.assert_not_called()
 
+    def test_retargeted_run_checkout_cannot_attach_to_main_pr(self):
+        self.log.return_value = self.checkout_log(BASE)
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+        self.gate.assert_not_called()
+
+    def test_missing_selector_log_prevents_publication(self):
+        self.log.side_effect = ValueError("missing log")
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+        self.gate.assert_not_called()
+
+    def test_failed_run_with_selector_checkout_movement_does_not_publish(self):
+        def verify(_, *, sources):
+            self.merge = NEXT_MERGE
+            raise ValueError("proof rejected")
+
+        self.gate.side_effect = verify
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+
+    def test_invalid_selector_checkout_prevents_publication(self):
+        for record, fields in ((self.selector, {"run_attempt": 2}),
+                               (self.selector["steps"][0], {"conclusion": "failure"})):
+            with self.subTest(fields=fields), patch.dict(record, fields):
+                self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+        self.log.assert_not_called()
+
     def test_duplicate_acknowledgment_publishes_failure(self):
         self.blobs[self.merge] = self.blob(oid=HEAD)
         self.same_policy.return_value = False
@@ -195,6 +240,7 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.transport.assert_not_called()
 
     def test_wrong_parents_publish_failure(self):
+        self.run["pull_requests"] = [{"number": 1}]
         self.parents.side_effect = lambda _: [self.merge, HEAD, MAIN]
         self.assertEqual(self.publish()[0], 1)
         self.assert_status("failure", "Simulator coverage rejected")
