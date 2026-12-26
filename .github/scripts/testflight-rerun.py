@@ -5,6 +5,7 @@ from urllib.request import Request, urlopen
 
 
 TEST_JOB = "iOS simulator tests"
+COMPATIBILITY_JOB = "Integrated iOS 26 simulator tests"
 UPLOAD_JOB = "Upload internal TestFlight build"
 UPLOAD_STEP = "Upload to App Store Connect"
 
@@ -33,7 +34,7 @@ def check_attempt(run_id, head_sha, attempt):
     for job in jobs:
         name = job["name"]
         if (
-            name not in (TEST_JOB, UPLOAD_JOB)
+            name not in (TEST_JOB, COMPATIBILITY_JOB, UPLOAD_JOB)
             or name in names
             or job["run_id"] != run_id
             or job["head_sha"] != head_sha
@@ -42,11 +43,17 @@ def check_attempt(run_id, head_sha, attempt):
         ):
             raise ValueError(f"attempt {attempt} returned unexpected job history")
         names.add(name)
+        if name == COMPATIBILITY_JOB and (
+            job["conclusion"] != "skipped"
+            or job["runner_id"] not in (None, 0)
+            or job["steps"] != []
+        ):
+            raise ValueError(f"attempt {attempt} returned unexpected compatibility job history")
         if name == UPLOAD_JOB:
             upload = job
 
-    # A partial rerun can omit jobs. A complete list containing only the test
-    # job means this attempt never ran the upload job.
+    # A partial rerun can omit jobs. A complete list with no upload job
+    # means this attempt never ran that job.
     if upload is None:
         return
 
