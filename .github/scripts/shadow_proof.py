@@ -116,10 +116,10 @@ def _historical_pr(run, commit, tree):
 
     branch = run["head_branch"]
     query = quote(f"jasontfox:{branch}", safe="")
-    prs = api(f"pulls?state=all&base=develop&head={query}&per_page=100")
+    prs = api(f"pulls?state=all&base=main&head={query}&per_page=100")
     require(type(prs) is list and len(prs) < 100, "incomplete historical PR records")
     matches = [pr for pr in prs if pr["base"]["sha"] == base and pr["head"]["sha"] == head
-               and pr["base"]["ref"] == "develop" and pr["head"]["ref"] == branch]
+               and pr["base"]["ref"] == "main" and pr["head"]["ref"] == branch]
     require(len(matches) == 1, "missing or ambiguous historical PR")
     pr = matches[0]
     require(verifier.positive(pr["number"]), "invalid historical PR number")
@@ -141,7 +141,7 @@ def _checkout(log, interval):
     return fetch(outputs[0])
 
 
-def _proof(run, lane, commit, base, head, directory, *, current=None):
+def _proof(run, lane, commit, base, head, directory, *, current=None, reviewed_commit=None):
     now = datetime.now(timezone.utc)
     verifier.verify_run_metadata(run, lane, commit, current=current)
     run_id, attempt = run["id"], run["run_attempt"]
@@ -152,7 +152,9 @@ def _proof(run, lane, commit, base, head, directory, *, current=None):
         match(run[field], {"login": "jasontfox"}, "unexpected workflow actor")
     require(verifier.git_id(run["head_sha"]), "invalid run head")
     is_pr = run["event"] == "pull_request"
-    if run["event"] == "workflow_dispatch":
+    if reviewed_commit is not None:
+        verifier.verify_reviewed_run(run, commit, base, head, current, reviewed_commit)
+    if reviewed_commit is not None or run["event"] == "workflow_dispatch":
         verifier.verify_run(run, lane, commit, base, head, current=current)
     else:
         require(is_pr or (run["event"] == "push" and run["head_branch"] == "develop"),
@@ -170,7 +172,7 @@ def _proof(run, lane, commit, base, head, directory, *, current=None):
         require(base is None and head is None, "incomplete proof identity")
         commit = _checkout(log, steps[verifier.CHECKOUT]) if is_pr else fetch(run["head_sha"])
     with _without_tokens():
-        tree = evidence.identity(commit)["tree"]
+        tree = evidence.identity(commit, reviewed_commit=reviewed_commit)["tree"]
     require(verifier.git_id(tree), "invalid tested tree")
     if historical and is_pr:
         base, head = _historical_pr(run, commit, tree)
@@ -186,7 +188,8 @@ def _proof(run, lane, commit, base, head, directory, *, current=None):
         (directory / filename).write_bytes(_download(f"actions/artifacts/{artifact['id']}/zip", limit))
 
     with _without_tokens():
-        verified = verifier.verify(lane, commit, directory, base, head, current=current)
+        verified = verifier.verify(lane, commit, directory, base, head, current=current,
+                                   reviewed_commit=reviewed_commit)
     require(verified == (run_id, attempt), "unexpected verified run")
     artifact, digest = verifier.verify_artifact(artifacts, evidence_name, run, (start, end), now, 30)
     manifest = verifier.decode(verifier.read_archive(
@@ -201,11 +204,12 @@ def _proof(run, lane, commit, base, head, directory, *, current=None):
     }
 
 
-def proof(run, lane, commit=None, base=None, head=None, *, current=None):
+def proof(run, lane, commit=None, base=None, head=None, *, current=None, reviewed_commit=None):
     """Return the verified tested tree, job and comparable simulator results."""
     try:
         with TemporaryDirectory(prefix="ci-shadow-") as private:
-            return _proof(run, lane, commit, base, head, Path(private), current=current)
+            return _proof(run, lane, commit, base, head, Path(private), current=current,
+                          reviewed_commit=reviewed_commit)
     except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, OSError,
             subprocess.SubprocessError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
         raise ValueError("Simulator proof unavailable") from None

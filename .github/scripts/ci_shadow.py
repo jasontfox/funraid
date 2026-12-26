@@ -1,17 +1,13 @@
 """Observe verified hosted simulator coverage from protected main."""
 
-from datetime import datetime, timezone
-import os
-from pathlib import Path
-import re
 import subprocess
 from urllib.parse import quote
 
 import evidence
 from shadow_proof import _without_tokens, api, fetch, proof
 from verify_evidence import (
-    MIB, OWNER_ID, REPOSITORY_ID, SUCCESS, WORKFLOW_IDS, decode, git_id, match,
-    merge_parents, positive, read_limited, require, timestamp,
+    OWNER_ID, REPOSITORY_ID, SUCCESS, WORKFLOW_IDS, git_id, match,
+    merge_parents, positive, require, timestamp,
 )
 
 OWNER = "jasontfox"
@@ -59,12 +55,14 @@ def trusted_main(env):
     return sha
 
 
-def run_identity(run):
+def run_identity(run, *, actor_ids=False):
     match(run, {"workflow_id": WORKFLOW_ID, "path": WORKFLOW_PATH}, "workflow")
     repository(run["repository"], owner=True)
     repository(run["head_repository"])
     for field in ("actor", "triggering_actor"):
         match(run[field], {"login": OWNER}, "run_actor")
+        if actor_ids:
+            match(run[field], {"id": OWNER_ID}, "run_actor")
     require(positive(run["id"]) and positive(run["run_attempt"]), "run_id")
     require(git_id(run["head_sha"]) and isinstance(run["head_branch"], str)
             and bool(run["head_branch"]), "run_head")
@@ -107,22 +105,25 @@ def latest(run):
 
 
 def eligible_event(run, lane):
-    return run["event"] == "pull_request" or (
-        lane == "27" and run["event"] == "push" and run["head_branch"] == "develop"
-    )
+    return run["event"] == "pull_request"
 
 
 def completion(envelope):
+    match(envelope, {"action": "completed"}, "event_action")
+    repository(envelope["repository"], owner=True)
     event = envelope["workflow_run"]
-    workflow = event["workflow_id"]
-    require(positive(workflow) and workflow == WORKFLOW_ID and positive(event["id"]), "event_workflow")
-    run = api(f"actions/runs/{event['id']}")
-    match(run, {key: event[key] for key in ("id", "run_attempt", "head_sha", "workflow_id")},
-          "stale_completion")
-    match(run, {"workflow_id": WORKFLOW_ID, "path": WORKFLOW_PATH}, "workflow")
-    if not eligible_event(run, "27"):
+    if event["workflow_id"] != WORKFLOW_ID or not eligible_event(event, "27"):
         raise Ignored("unrelated_completion")
-    run_identity(run)
+    require(event["status"] == "completed", "event_status")
+    run_identity(event, actor_ids=True)
+    run = api(f"actions/runs/{event['id']}")
+    run_identity(run, actor_ids=True)
+    match(run, {key: event[key] for key in (
+        "id", "head_sha", "head_branch", "workflow_id", "path", "event",
+    )}, "event_run")
+    if run["run_attempt"] > event["run_attempt"]:
+        raise Ignored("superseded_attempt")
+    match(run, {key: event[key] for key in RUN_FIELDS if key != "updated_at"}, "event_run")
     if not latest(run):
         raise Ignored("superseded_completion")
     return run
@@ -135,7 +136,7 @@ def policy_review(record, head):
     require(notes == [f"CI policy reviewed: {head}"], "policy_review")
 
 
-def pull_target(records, base, head, branch=None):
+def pull_identity(records, base, head, branch):
     require(type(records) is list and len(records) == 1, "pull_count")
     record = records[0]
     match(record, {"state": "open"}, "pull_state")
@@ -148,37 +149,30 @@ def pull_target(records, base, head, branch=None):
     match(record["head"], {"sha": head}, "pull_head")
     head_ref = record["head"]["ref"]
     require(isinstance(head_ref, str), "pull_ref")
-    if branch is None:
-        require(head_ref.startswith("release/") and len(head_ref) > len("release/"), "release_ref")
-    else:
-        require(head_ref == branch, "pull_branch")
-
+    require(head_ref == branch, "pull_branch")
     require(branch_tip(head_ref) == head, "pull_head_changed")
+    return number, head_ref, record["base"]["sha"], head
+
+
+def pull_merge(number, base_sha, head):
     commit = fetch(f"refs/pull/{number}/merge")
-    base_sha = record["base"]["sha"]
     with _without_tokens():
         require(git_id(commit) and base_sha != head
                 and merge_parents(commit) == [commit, base_sha, head], "pull_merge")
+    return commit
+
+
+def pull_target(records, base, head, branch):
+    number, head_ref, base_sha, head = pull_identity(records, base, head, branch)
+    commit = pull_merge(number, base_sha, head)
+    with _without_tokens():
         changed = not evidence.same_policy(base_sha, commit)
     if changed:
-        policy_review(record, head)
+        policy_review(records[0], head)
     return number, head_ref, commit, base_sha, head, changed
 
 
-def manual_target(envelope, env):
-    match(env, {"GITHUB_ACTOR": OWNER, "GITHUB_TRIGGERING_ACTOR": OWNER}, "dispatch_actor")
-    inputs = envelope["inputs"]
-    number, head = inputs["pr"], inputs["head"]
-    require(isinstance(number, str) and re.fullmatch(r"[1-9][0-9]{0,18}", number)
-            and git_id(head), "dispatch_inputs")
-    record = api(f"pulls/{number}")
-    match(record, {"number": int(number)}, "dispatch_pull")
-    return pull_target([record], "main", head)
-
-
 def source_match(lane, tree, cutoff, current, runs=None):
-    # The gate searches its supplied snapshot for develop push proofs in both lanes.
-    gate_snapshot = runs is not None
     try:
         if runs is None:
             runs = workflow_runs("status=success")
@@ -188,14 +182,9 @@ def source_match(lane, tree, cutoff, current, runs=None):
         try:
             run_identity(run)
             match(run, SUCCESS, "source_attempt")
-            if (not eligible_event(run, "27" if gate_snapshot else lane)
+            if (not eligible_event(run, lane)
                     or (current and run["id"] == current["id"])
                     or timestamp(run["updated_at"]) >= cutoff):
-                continue
-            # A push tests its head tree. A PR can test a different merge tree.
-            hint = api(f"git/commits/{run['head_sha']}")["tree"]["sha"]
-            require(git_id(hint), "source_hint")
-            if run["event"] == "push" and hint != tree:
                 continue
             source = proof(refresh_run(run), lane)
             if source["tree"] == tree and positive(source["job_id"]):
@@ -223,83 +212,3 @@ def summary(lane, tree, prediction, actual, reason, run=None, result=None, sourc
         f"- Lane {lane} | tested tree {tree} | {prediction} | actual {actual} | {reason}"
         f" | current {identity_link(run, result)} | prior {identity_link(source_run, source_result)}"
     )
-
-
-def observe(envelope, env, started):
-    tree, run, actual = "unavailable", None, "unavailable"
-    stage = "invalid_observer"
-    try:
-        trusted_main(env)
-        repository(envelope["repository"], owner=True)
-        event = env["GITHUB_EVENT_NAME"]
-        stage = "invalid_event"
-        if event == "workflow_run":
-            run = completion(envelope)
-            actual = {"failure": "failure", "cancelled": "cancelled"}.get(
-                run.get("conclusion"), "unavailable"
-            )
-            stage = "unsuccessful_current_run"
-            match(run, SUCCESS, stage)
-
-            from ci_gate import observe as observe_gate
-
-            stage = "gate_observation_rejected"
-            lines = observe_gate(run)
-            stage = "invalid_final_identity"
-            trusted_main(env)
-            return 0, lines
-        if event != "workflow_dispatch":
-            raise Ignored("unrelated_event")
-
-        stage = "invalid_current_target"
-        target = manual_target(envelope, env)
-        _, _, commit, _, _, changed = target
-        stage = "invalid_current_policy"
-        with _without_tokens():
-            tree = evidence.identity(commit)["tree"]
-        require(git_id(tree), "current_tree")
-        candidates = {
-            lane: None if changed else source_match(lane, tree, started, None)
-            for lane in ("26", "27")
-        }
-
-        stage = "invalid_final_identity"
-        comparisons = []
-        for lane, selected in candidates.items():
-            if selected is not None:
-                try:
-                    refresh_run(selected[0])
-                except DATA_ERRORS:
-                    selected = None
-            prediction, reason = "Fresh", "policy_changed" if changed else "no_verified_source"
-            if selected is not None:
-                prediction, reason = "Reuse", "current_result_and_images_unavailable"
-            comparisons.append(summary(lane, tree, prediction, actual, reason, source=selected))
-
-        require(manual_target(envelope, env) == target, "target_changed")
-        trusted_main(env)
-        return 0, comparisons
-    except Ignored as error:
-        return 0, [f"- Ignored | {error}"]
-    except DATA_ERRORS:
-        return 1, [summary("unavailable", tree if git_id(tree) else "unavailable",
-                           "Reject", actual, stage, run)]
-
-
-def main():
-    started = datetime.now(timezone.utc)
-    try:
-        envelope = decode(read_limited(Path(os.environ["GITHUB_EVENT_PATH"]), 8 * MIB))
-        status, lines = observe(envelope, dict(os.environ), started)
-    except DATA_ERRORS:
-        status, lines = 1, ["- Reject | invalid_event_data"]
-    for line in lines:
-        print(line)
-    if "GITHUB_STEP_SUMMARY" in os.environ:
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as stream:
-            stream.write("\n".join(lines) + "\n")
-    return status
-
-
-if __name__ == "__main__":
-    raise SystemExit(main())

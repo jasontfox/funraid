@@ -16,6 +16,7 @@ import warnings
 import zipfile
 
 import evidence
+from test_evidence import different_trusted_policy
 import verify_evidence as verifier
 
 
@@ -50,6 +51,8 @@ class Fixture:
         ).strip()
         self.is_pr = event == "pull_request"
         self.head = HEAD if self.is_pr else self.commit
+        branch = {"pull_request": "feature/ci-evidence", "workflow_dispatch": "main",
+                  "push": "develop"}[event]
         self.run = {
             **verifier.SUCCESS, "id": RUN, "run_attempt": ATTEMPT,
             "workflow_id": verifier.WORKFLOW_IDS[lane], "path": evidence.WORKFLOWS[lane],
@@ -57,7 +60,7 @@ class Fixture:
             "head_repository": {"id": 1485204703},
             "actor": {"login": "jasontfox"}, "triggering_actor": {"login": "jasontfox"},
             "event": event, "head_sha": self.head,
-            "head_branch": "feature/ci-evidence" if self.is_pr else "develop",
+            "head_branch": branch,
         }
         self.steps = [{
             **verifier.SUCCESS, "name": step, "number": index + 2,
@@ -142,11 +145,12 @@ class Fixture:
         ]
         (self.directory / "job.log").write_text("\n".join(lines), encoding="utf-8")
 
-    def verify(self, now=NOW):
+    def verify(self, now=NOW, *, reviewed_commit=None):
         parents = (BASE, HEAD) if self.is_pr else (None, None)
         # The checked-in fixtures also run on Actions' depth-one checkout.
         with patch.object(verifier, "merge_parents", return_value=[self.commit, BASE, HEAD]):
-            return verifier.verify(self.lane, self.commit, self.directory, *parents, now=now)
+            return verifier.verify(self.lane, self.commit, self.directory, *parents, now=now,
+                                   reviewed_commit=reviewed_commit)
 
 
 class VerifierTests(unittest.TestCase):
@@ -164,6 +168,26 @@ class VerifierTests(unittest.TestCase):
                 fixture = Fixture(self.directory, lane, event)
                 fixture.write()
                 self.assertEqual(fixture.verify(), (RUN, ATTEMPT))
+
+    def test_reviewed_proof_accepts_only_the_exact_completed_pr_commit(self):
+        fixture = self.fixture
+        fixture.write()
+        with patch.object(evidence, "_git", side_effect=different_trusted_policy):
+            with self.assertRaisesRegex(ValueError, "differ from the trusted checkout"):
+                fixture.verify()
+            self.assertEqual(fixture.verify(reviewed_commit=fixture.commit), (RUN, ATTEMPT))
+            with self.assertRaisesRegex(ValueError, "exact completed PR"):
+                fixture.verify(reviewed_commit=HEAD)
+            fixture.run.update(status="in_progress", conclusion=None)
+            fixture.write()
+            with self.assertRaisesRegex(ValueError, "unexpected reviewed workflow"):
+                fixture.verify(reviewed_commit=fixture.commit)
+
+    def test_reviewed_proof_cannot_opt_in_dispatch(self):
+        fixture = Fixture(self.directory, event="workflow_dispatch")
+        fixture.write()
+        with self.assertRaisesRegex(ValueError, "exact completed PR"):
+            fixture.verify(reviewed_commit=fixture.commit)
 
     def test_rejects_wrong_ordered_git_parents(self):
         with patch.object(verifier, "merge_parents", return_value=[self.fixture.commit, HEAD, BASE]):

@@ -13,7 +13,15 @@ from unittest.mock import patch
 
 import ci_gate as gate
 import ci_shadow as shadow
-from test_evidence_shadow import BASE, BEFORE, HEAD, MAIN, MERGE, OLD_TREE, TREE, WHEN
+from test_evidence_shadow import BEFORE, WHEN
+
+
+BASE = "a" * 40
+HEAD = "b" * 40
+MAIN = "c" * 40
+MERGE = "d" * 40
+TREE = "e" * 40
+OLD_TREE = "f" * 40
 
 
 class GateTests(unittest.TestCase):
@@ -34,9 +42,10 @@ class GateTests(unittest.TestCase):
         self.pr = {
             "number": 1, "state": "open", "user": owner, "body": "",
             "head": {"sha": HEAD, "ref": "feature/topic", "repo": repo},
-            "base": {"sha": BASE, "ref": "develop", "repo": repo},
+            "base": {"sha": MAIN, "ref": "main", "repo": repo},
         }
         self.sha = MERGE
+        self.checkout = MERGE
         temporary = contexts.enter_context(TemporaryDirectory())
         self.output = Path(temporary) / "output"
         self.env = {
@@ -58,7 +67,8 @@ class GateTests(unittest.TestCase):
             self.sha, self.pr["base"]["sha"], self.pr["head"]["sha"]
         ]))
         contexts.enter_context(patch.object(gate.evidence, "_git", side_effect=lambda *args:
-                                       (self.sha if args[-1] == "HEAD" else TREE).encode()))
+                                       (self.checkout if args[-1] == "HEAD" else TREE).encode()))
+        self.docs = contexts.enter_context(patch.object(gate.evidence, "docs_only", return_value=False))
         self.policy = contexts.enter_context(patch.object(gate.evidence, "same_policy", return_value=True))
         self.proof = contexts.enter_context(patch.object(gate, "proof", side_effect=self.result))
         self.historical = contexts.enter_context(patch.object(shadow, "proof", side_effect=self.result))
@@ -68,8 +78,6 @@ class GateTests(unittest.TestCase):
     def reply(self, path):
         if path == "branches/main":
             return {"name": "main", "protected": True, "commit": {"sha": MAIN}}
-        if path == "branches/develop":
-            return {"name": "develop", "protected": True, "commit": {"sha": BASE}}
         if path.startswith("branches/"):
             return {"name": self.pr["head"]["ref"], "commit": {"sha": self.pr["head"]["sha"]}}
         if path.startswith("pulls?state=open&head="):
@@ -86,7 +94,7 @@ class GateTests(unittest.TestCase):
             return {"tree": {"sha": self.source_tree}}
         raise AssertionError(path)
 
-    def result(self, run, lane, commit=None, base=None, head=None, *, current=None):
+    def result(self, run, lane, commit=None, base=None, head=None, *, current=None, reviewed_commit=None):
         if run["id"] == 8:
             self.assertIsNone(current)
             return {"job_id": self.from_source[lane], "commit": HEAD, "tree": self.source_tree}
@@ -109,13 +117,14 @@ class GateTests(unittest.TestCase):
         self.assertIn("/runs/8/job/80", lines[0])
         self.assertEqual(sum("status=success" in call.args[0] for call in self.api.call_args_list), 1)
 
-    def test_select_develop_push_in_both_lanes(self):
+    def test_push_cannot_supply_reusable_proof_or_run_gate(self):
         self.source.update(event="push", head_branch="develop", head_sha=BASE)
+        gate.select(self.env)
+        self.assertEqual(self.output.read_text(), "lane26=fresh\nlane27=fresh\n")
         self.run.update(event="push", head_branch="develop", head_sha=BASE)
         self.env.update(GITHUB_EVENT_NAME="push", GITHUB_SHA=BASE)
-        self.sha = BASE
-        gate.select(self.env)
-        self.assertEqual(self.output.read_text(), "lane26=8.1.80\nlane27=8.1.81\n")
+        with self.assertRaises(ValueError):
+            gate.select(self.env)
 
     def test_selection_fresh_for_history_error(self):
         self.sources.extend([self.source] * 20)
@@ -202,12 +211,62 @@ class GateTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     gate.gate(self.env)
 
-    def test_reject_main_pr_from_unauthorized_branch(self):
-        self.pr["base"].update(ref="main", sha=MAIN)
+    def test_main_targets_feature_branch_and_rejects_wrong_base_and_association(self):
+        self.assertEqual(gate.target(self.run)[:3], (MAIN, MAIN, 1))
+        for base in ({"ref": "develop"}, {"sha": BASE}):
+            with self.subTest(base=base), patch.dict(self.pr["base"], base):
+                with self.assertRaises(ValueError):
+                    gate.target(self.run)
+        for records in ([{"number": 2}], [{"number": 1}, {"number": 1}],
+                        [{"number": True}], None):
+            with self.subTest(records=records), patch.dict(self.run, pull_requests=records):
+                with self.assertRaises(ValueError):
+                    gate.target(self.run)
+        with patch.dict(self.run, pull_requests=[{"number": 1}]):
+            self.assertEqual(gate.target(self.run)[2], 1)
+
+    def test_rejects_reversed_ordered_merge_parents(self):
+        with patch.object(shadow, "merge_parents", return_value=[MERGE, HEAD, MAIN]):
+            with self.assertRaises(ValueError):
+                gate.target(self.run)
+
+    def test_docs_select_and_observe_without_proof(self):
+        self.docs.return_value = True
+        gate.select(self.env)
+        self.assertEqual(self.output.read_text(), "lane26=docs\nlane27=docs\n")
+        self.env.update(LANE26="docs", LANE27="docs")
+        for record in self.records[1:3]:
+            record.update(conclusion="skipped", steps=[], runner_id=None)
+        self.assertEqual(gate.gate(self.env)[:2], ["FUNRAID_PROOF 26 docs", "FUNRAID_PROOF 27 docs"])
+        self.complete()
+        self.assertTrue(all("docs_only" in line for line in gate.observe(self.run)))
+        self.proof.assert_not_called()
+        self.historical.assert_not_called()
+        self.assertIsNone(gate.DECISION.fullmatch("docs"))
+
+    def test_docs_reject_forged_or_single_marker_and_improper_skip(self):
+        self.env.update(LANE26="docs", LANE27="docs")
+        for record in self.records[1:3]:
+            record.update(conclusion="skipped", steps=[], runner_id=0)
+        self.complete()
         with self.assertRaises(ValueError):
-            gate.select(self.env)
-        self.run["head_branch"] = self.pr["head"]["ref"] = "release/verified"
-        self.assertEqual(len(gate.select(self.env)), 2)
+            gate.observe(self.run)
+        self.docs.return_value = True
+        with patch.dict(self.run, head_branch="release/topic"), \
+                patch.dict(self.pr["head"], ref="release/topic"):
+            with self.assertRaises(ValueError):
+                gate.observe(self.run)
+        for record, defect in ((self.records[1], {"runner_id": 5}),
+                               (self.records[2], {"steps": [{}]}),
+                               (self.records[2], {"conclusion": "success"})):
+            with self.subTest(defect=defect), patch.dict(record, defect):
+                with self.assertRaises(ValueError):
+                    gate.observe(self.run)
+        original = self.log.return_value
+        for log in (original.replace(b"27 docs", b"27 fresh"), original.replace(b" docs", b" fresh")):
+            with self.subTest(log=log), self.assertRaises(ValueError):
+                self.log.return_value = log
+                gate.observe(self.run)
 
     def test_policy_drift_requires_single_ack_and_all_fresh(self):
         self.policy.side_effect = lambda left, _: left != MAIN
@@ -227,10 +286,14 @@ class GateTests(unittest.TestCase):
 
     def complete(self):
         self.run.update(shadow.SUCCESS)
+        self.checkout = MAIN
+        for job_id, name in enumerate(gate.DELIVERY, start=104):
+            self.records.append(dict(status="completed", conclusion="skipped", steps=[], runner_id=None,
+                                     id=job_id, name=name, run_id=10, run_attempt=2, head_sha=HEAD))
         self.log.return_value = "".join(
             f"{WHEN} FUNRAID_PROOF {lane} {self.env[f'LANE{lane}']}\n"
             for lane in gate.LANES
-        ).encode()
+        ).encode() + f"{WHEN} FUNRAID_MERGE {self.sha}\n".encode()
 
     def test_protected_observer_for_completed_mixed_run(self):
         self.reused("27")
@@ -243,6 +306,67 @@ class GateTests(unittest.TestCase):
         self.pr["body"] = f"CI policy reviewed: {HEAD}"
         with self.assertRaisesRegex(ValueError, "^gate_observation_rejected$"):
             gate.observe(self.run)
+
+    def test_observer_exposes_reused_sources_only_after_rechecks_pass(self):
+        self.reused("27")
+        self.complete()
+        sources = []
+        original_jobs = gate.jobs
+
+        def changed_jobs(run, completed, *, observe=False):
+            records = original_jobs(run, completed, observe=observe)
+            if gate.jobs.call_count == 2:
+                records[gate.SELECT]["id"] += 10
+            return records
+
+        with patch.object(gate, "jobs", side_effect=changed_jobs):
+            with self.assertRaises(ValueError):
+                gate.observe(self.run, sources=sources)
+        self.assertEqual(sources, [])
+        gate.observe(self.run, sources=sources)
+        self.assertEqual(sources, [self.source])
+
+    def test_observer_requires_exact_skipped_delivery_jobs(self):
+        self.complete()
+        for job in self.records[-2:]:
+            for defect in ({"run_attempt": 1}, {"conclusion": "success"}, {"runner_id": 11},
+                           {"steps": [{}]}, {"name": "extra job"}):
+                with self.subTest(job=job["name"], defect=defect), patch.dict(job, defect):
+                    with self.assertRaises(ValueError):
+                        gate.observe(self.run)
+
+    def test_protected_observer_opt_in_requires_exact_review_and_both_fresh(self):
+        self.policy.return_value = False
+        self.complete()
+        for body in ("", f"CI policy reviewed: {BASE}",
+                     f"CI policy reviewed: {HEAD}\nCI policy reviewed: {HEAD}"):
+            with self.subTest(body=body), patch.dict(self.pr, body=body):
+                with self.assertRaises(ValueError):
+                    gate.observe(self.run)
+        self.pr["body"] = f"CI policy reviewed: {HEAD}"
+        self.checkout = MERGE
+        with self.assertRaises(ValueError):
+            gate.observe(self.run)
+        self.proof.assert_not_called()
+        self.checkout = MAIN
+        self.assertEqual(len(gate.observe(self.run)), 2)
+        self.assertEqual([call.kwargs for call in self.proof.call_args_list],
+                         [{"reviewed_commit": MERGE}] * 2)
+        with self.assertRaises(ValueError):
+            gate.verify(self.run, gate.target(self.run), dict.fromkeys(gate.LANES, "fresh"),
+                        gate.jobs(self.run, completed=True, observe=True), None, reviewed_commit=HEAD)
+
+    def test_observer_rejects_missing_duplicate_or_stale_merge_marker(self):
+        self.complete()
+        original = self.log.return_value
+        lane_lines, merge_line = original.rsplit(b"\n", 2)[:2]
+        for data in (lane_lines + b"\n", original + merge_line + b"\n",
+                     original.replace(MERGE.encode(), OLD_TREE.encode())):
+            with self.subTest(log=data):
+                self.log.return_value = data
+                with self.assertRaises(ValueError):
+                    gate.observe(self.run)
+        self.proof.assert_not_called()
 
     def test_reject_duplicate_or_malformed_markers(self):
         self.complete()
