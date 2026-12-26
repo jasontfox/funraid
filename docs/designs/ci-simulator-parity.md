@@ -6,7 +6,7 @@ The [shadow trials](https://github.com/jasontfox/funraid/pull/109) showed that b
 
 ## Goals and non-goals
 
-The develop pilot will test whether a reviewed PR can supply both simulator proofs to a later release of the same Git tree. Its future gate will block delivery unless both proofs verify. The full pilot ends after separately authorized delivery to internal TestFlight and reconciliation to develop with no additional simulator jobs across identical PR, integration, tag, promotion and sync trees.
+The develop pilot will test whether a reviewed PR can supply both simulator proofs to a later release of the same Git tree. Its future gate will block delivery unless both proofs verify. The full pilot requires separately authorized delivery to internal TestFlight and a successful sync to develop. Compare the tree at each stage against the original app PR. Integration, tagging, promotion and sync must consume no additional simulator jobs when the trees match.
 
 This change only moves the compatibility job. Keep all PR tests unconditional, including the current iOS 27 job. Keep develop pushes and dispatches on their existing iOS 27 path during this move. No release, signing, upload, reuse, required check or environment change is authorized here.
 
@@ -19,11 +19,25 @@ This PR changes policy. For every pushed head, repository owner jasontfox must i
 1. On a reviewed head run both the [standalone job](https://github.com/jasontfox/funraid/blob/0e3b539af1c2b54b17965d63448101987e5c5854/.github/workflows/ios-26-tests.yml) and its copy inside [Internal TestFlight](../../.github/workflows/internal-testflight.yml) on the same develop PR merge. Give the copy a distinct job key and display name. Limit it to PRs. Copy all steps and the job environment exactly. Keep the iOS 27 job independent. Require all three hosted jobs and verify their [evidence](ci-evidence.md) independently. Record the exact head, base, merge, tree, attempts, durations and proof links before the next push.
 2. Only after parity, retire the standalone workflow in the same PR. Preserve its exact file in Git at [the reviewed baseline](https://github.com/jasontfox/funraid/blob/0e3b539af1c2b54b17965d63448101987e5c5854/.github/workflows/ios-26-tests.yml). Remove trial-only support. Renew the owner acknowledgement and require both integrated jobs on the new merge. Check for any standalone run GitHub may still schedule from the old base. Confirm the duplicate trigger is gone on the first unchanged-policy sync after promotion.
 
+### Checkpoint decisions
+
+For each checkpoint resolve the live PR merge with ordered parents matching the current develop base and reviewed head. For each required workflow select the latest pull_request run for this PR and head by creation time then run ID. Require its latest attempt, exact merge checkout and successful proofs. Re-read all identities before advancing. For historical comparisons retain the [observer search](ci-shadow.md) for the newest independently verified matching result per lane available before the current run or manual observation.
+
+- Checkpoint 1 passes when all three jobs verify for the comparison merge and the two 26 results agree on every required field below. Record that decision before changing the PR.
+- Checkpoint 2 passes when both integrated jobs verify for the final head’s merge. Record that result separately and check the current acknowledgement before merging.
+- A missing proof, mismatch or stale identity blocks the corresponding transition.
+
 ## Evidence and controls
 
-The [verifier](../../.github/scripts/verify_evidence.py) normally maps each lane to one workflow. At the first checkpoint use a separate explicit comparison mode for the copy. Bind each proof to its actual workflow ID, path, job key, display name and PR event. Never let a manifest select its own verifier. The 26 jobs must agree on checkout, tree, policy, fixtures, Xcode, SDK, simulator device and runtime build, selectors, all 50 targeted and 221 full case IDs and outcomes and both screenshot names and byte digests. Compare recorded image versions and investigate drift. Durations, job IDs, runner instances and archive packaging may differ. Stop on any unexplained difference or missing proof.
+The [verifier](../../.github/scripts/verify_evidence.py) normally maps each lane to one workflow. At the first checkpoint use a separate explicit comparison mode for the copy. Bind each proof to its actual workflow ID, path, job key, display name and PR event. Never let a manifest select its own verifier.
 
-In the final revision bind both lanes to Internal TestFlight. Update the [observer](ci-shadow.md) to verify both results independently for PR completions, only 27 for develop pushes, and both prior sources for manual comparisons. Retain historical verification of the original lane through the old revision. Policy changes always require fresh coverage. The observer on the earlier main revision should reject policy drift until promotion. No candidate proof authorizes reuse. A partial rerun cannot carry forward a successful job from another attempt. If capacity fails before execution, inspect every job and rerun the complete affected PR workflow only after ruling out test failures. Do not retry assertions.
+The two iOS 26 jobs must agree on checkout, tree, policy, fixtures, Xcode, SDK, simulator device and runtime build, selectors, all 50 targeted and 221 full case IDs and outcomes and both screenshot names and byte digests. The runner image label and version must also match.
+
+Stop on any mismatch, including image drift. Durations, job IDs, runner instances and archive packaging may differ. Stop on any unexplained difference or missing proof.
+
+In the final revision bind both lanes to Internal TestFlight. Update the [observer](ci-shadow.md) to verify both results independently for PR completions, only 27 for develop pushes, and one prior result per OS for manual comparisons. Retain historical verification of the original lane through the old revision. Policy changes require new hosted tests for both lanes. The observer on the earlier main revision should reject policy drift until promotion. No candidate proof authorizes reuse.
+
+A partial rerun cannot carry forward a successful job from another attempt. If capacity fails before execution, inspect every job and rerun the complete affected PR workflow only after ruling out test failures. Do not retry assertions.
 
 ## Risks and mitigations
 
@@ -31,11 +45,11 @@ GitHub can include the skipped compatibility job in dispatch history. Teach the 
 
 ## Alternatives and recovery
 
-Keeping separate triggers would require correlating two run histories and partial retries for every selection. Switching immediately would lose the same-tree control. Temporary duplication costs one additional Mac job on the comparison head. Keep the original trigger if comparison fails. After integration, revert the whole PR through develop and promote the verified revert to restore the previous mappings and workflow together.
+Keeping separate triggers would require checking both workflows and their rerun histories for each PR. Switching immediately would prevent a direct comparison on identical code. Temporary duplication costs one additional Mac job on the comparison head. Keep the original trigger if comparison fails. After integration, revert the whole PR through develop and promote the verified revert to restore the previous mappings and workflow together.
 
 ## Promotion and reconciliation
 
-Record the final PR test merge tree SHA after the second checkpoint. After merging into develop, promote by creating release/ci-simulator-parity at the verified develop merge and merging that branch through a PR into protected main. Never tag, publish a release or dispatch delivery for this branch. Immediately open a sync PR from main back to develop. Require its merge tree to equal that recorded second-checkpoint tree, including every policy file. List all Actions runs for that PR head and event. Confirm one Internal TestFlight run with both simulator jobs and zero iOS 26 tests workflow runs before merging. Before merging the sync PR, verify fresh iOS 26 and 27 results from that PR. Check each landed merge tree against the recorded SHA. Leave reuse, dispatch intent, expanded live dispatch history checks and the 0.25.1 System Log VoiceOver fix for subsequent reviewed changes.
+Record the final PR test merge tree SHA after the second checkpoint. After merging into develop, promote by creating release/ci-simulator-parity at the verified develop merge and merging that branch through a PR into protected main. Never tag, publish a release or dispatch delivery for this branch. Immediately open a sync PR from main back to develop. Require its merge tree to equal that recorded second-checkpoint tree, including every policy file. List all Actions runs for that PR head and event. Confirm one Internal TestFlight run with both simulator jobs and zero iOS 26 tests workflow runs before merging. Before merging the sync PR, verify fresh iOS 26 and 27 results from that PR. Check the tree of each merged commit against the recorded SHA. Leave reuse, dispatch intent, expanded live dispatch history checks and the 0.25.1 System Log VoiceOver fix for subsequent reviewed changes.
 
 ## Detailed Implementation Plan
 
@@ -56,5 +70,7 @@ Keep the PR open and the base fixed. Prepare changes to the following files in p
 1. The workflow builder removes .github/workflows/ios-26-tests.yml and removes iOS 26 tests from the workflow_run list in .github/workflows/ci-shadow.yml. Keep the integrated job unchanged.
 2. The evidence builder removes the comparison mode and CLI flag from the three evidence files. Make the integrated identity mandatory for 26 using the existing per-lane mappings plus a job key mapping. Keep 27 on job test. Update .github/scripts/test_evidence.py and .github/scripts/test_evidence_verifier.py fixture keys. The original job must now fail. The tester updates test_evidence_parity.py for the final contract and compares steps with the baseline Git blob offline outside CI, so shallow checkouts need no old objects.
 3. The observer builder updates .github/scripts/ci_shadow.py and .github/scripts/test_evidence_shadow.py. Remove the reverse one-lane workflow lookup. Validate completion against the Internal TestFlight ID and path. Resolve a PR once and verify both current proofs into a dictionary keyed by lane before looking for sources. Compare each against its own prior result. Preserve 27-only pushes and both manual comparisons with no current result. Recheck latest run, attempt and target after both comparisons. Reject the run on missing, carried or invalid current proof. Exercise distinct job IDs, one-lane mismatch, missing proof, stale attempt, changed base, push and manual observations. Update .github/scripts/test_evidence_shadow_proof.py only for fixture identities if necessary.
+
+4. The workflow builder adds a dated supersession note to docs/designs/ci-shadow.md and docs/designs/ci-evidence-results.md. Preserve historical records. Specify workflow 456963401 at .github/workflows/internal-testflight.yml, both job names and keys, two current PR proofs, 27 only for pushes and two historical sources for manual comparisons. Explain that both PR lanes now use the same run and attempt.
 
 Repeat the offline checks before the final hosted comparison. Verify each job from the same successful attempt without the trial flag. Renew the acknowledgement and recheck refs and proofs before merging. Record results on the PR, follow the promotion and reconciliation checks above and clean up verified merged branches. Do not dispatch delivery.
