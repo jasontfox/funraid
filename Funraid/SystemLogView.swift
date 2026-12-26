@@ -66,7 +66,7 @@ struct SystemLogView: View {
                 Text(verbatim: line.isEmpty ? " " : line)
                     .font(.system(.body, design: .monospaced))
                     .fixedSize(horizontal: false, vertical: true)
-                    .accessibilityLabel(line.isEmpty ? Text("Blank line") : Text(verbatim: line))
+                    .accessibilityLabel(line.allSatisfy(\.isWhitespace) ? Text("Blank line") : Text(verbatim: line))
                     .privacySensitive()
             }
         }
