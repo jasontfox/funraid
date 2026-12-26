@@ -28,7 +28,7 @@ Inspection confirmed the observer requests only Actions, contents and pull reque
 
 ## Hosted acceptance
 
-The PR record will hold hosted evidence after deployment. Synthetic fixture results above establish the expected branches. The following live checks remain pending.
+The PR record will hold hosted evidence after deployment. The synthetic fixtures above establish the expected outcomes for the hosted comparisons. The following live checks remain pending.
 
 | Trial | Evidence to record in the PR |
 | --- | --- |
