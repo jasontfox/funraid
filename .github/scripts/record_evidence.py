@@ -11,7 +11,9 @@ import subprocess
 import sys
 import uuid
 
-from evidence import IMAGE_NAMES, SELECTORS, cases_digest, identity, inventory, validate
+from evidence import (
+    IMAGE_NAMES, SELECTORS, cases_digest, identity, inventory, validate,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]

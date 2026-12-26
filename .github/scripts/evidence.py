@@ -14,9 +14,10 @@ INVENTORY = "docs/designs/ci-baseline-cases.json"
 SCHEME = "Funraid.xcodeproj/xcshareddata/xcschemes/Funraid.xcscheme"
 POLICY_PATHS = (".github", "FunraidTests", "Funraid.xcodeproj", "scripts", INVENTORY)
 WORKFLOWS = {
-    "26": ".github/workflows/ios-26-tests.yml",
+    "26": ".github/workflows/internal-testflight.yml",
     "27": ".github/workflows/internal-testflight.yml",
 }
+JOB_KEYS = {"26": "test26", "27": "test"}
 EVENTS = {
     "26": ("pull_request",),
     "27": ("pull_request", "push", "workflow_dispatch"),
@@ -205,7 +206,7 @@ def validate(manifest, lane, commit):
         "lane": lane,
         "repository": "jasontfox/funraid",
         "workflow": WORKFLOWS[lane],
-        "job": "test",
+        "job": JOB_KEYS[lane],
         "scheme": "Funraid",
         "configuration": "Debug",
     }

@@ -2,7 +2,7 @@ name: CI shadow observation
 
 on:
   workflow_run:
-    workflows: [Internal TestFlight, iOS 26 tests]
+    workflows: [Internal TestFlight]
     types: [completed]
   workflow_dispatch:
     inputs:

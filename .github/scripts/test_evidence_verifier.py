@@ -78,7 +78,7 @@ class Fixture:
         self.manifest = {
             **evidence.identity(self.commit), "lane": lane, "schema": 1,
             "repository": "jasontfox/funraid", "workflow": evidence.WORKFLOWS[lane],
-            "event": event, "run_id": RUN, "attempt": ATTEMPT, "job": "test",
+            "event": event, "run_id": RUN, "attempt": ATTEMPT, "job": evidence.JOB_KEYS[lane],
             "scheme": "Funraid", "configuration": "Debug",
             "environment": dict(evidence.ENVIRONMENTS[lane]), "suites": {}, "images": {},
         }

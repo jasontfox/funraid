@@ -25,8 +25,8 @@ class ShadowTests(unittest.TestCase):
             "GITHUB_TRIGGERING_ACTOR": shadow.OWNER,
         }
         self.run = {
-            **shadow.SUCCESS, "id": 10, "workflow_id": shadow.WORKFLOW_IDS["26"],
-            "path": shadow.evidence.WORKFLOWS["26"], "run_attempt": 1, "event": "pull_request",
+            **shadow.SUCCESS, "id": 10, "workflow_id": shadow.WORKFLOW_ID,
+            "path": shadow.WORKFLOW_PATH, "run_attempt": 1, "event": "pull_request",
             "head_sha": HEAD, "head_branch": "feature/topic", "repository": self.repo,
             "head_repository": self.repo, "actor": owner, "triggering_actor": owner,
             "created_at": WHEN, "updated_at": WHEN,
@@ -39,9 +39,15 @@ class ShadowTests(unittest.TestCase):
             "base": {"sha": BASE, "ref": "develop", "repo": self.repo},
         }
         self.event = {"repository": self.repo, "workflow_run": deepcopy(self.run)}
-        self.result = {"job_id": 100, "commit": MERGE, "tree": TREE,
-                       "cases": {"full": [["case", "passed"]]}, "images": {"a": "digest"}}
-        self.old_result = dict(self.result, job_id=80, commit=OLD_HEAD)
+        self.results = {
+            lane: {"job_id": job, "commit": MERGE, "tree": TREE,
+                   "cases": {"full": [[f"case-{lane}", "passed"]]}, "images": {"a": lane}}
+            for lane, job in (("26", 100), ("27", 101))
+        }
+        self.old_results = {
+            lane: dict(result, job_id=result["job_id"] - 20, commit=OLD_HEAD)
+            for lane, result in self.results.items()
+        }
         self.recent = [self.run]
         self.history = [self.old]
         self.branch_reads = {}
@@ -79,7 +85,7 @@ class ShadowTests(unittest.TestCase):
         if path == "actions/runs/8":
             return self.old
         if path.startswith("actions/workflows/"):
-            self.assertIn("per_page=20", path)
+            self.assertTrue(path.startswith(f"actions/workflows/{shadow.WORKFLOW_ID}/runs?per_page=20&"))
             return {"workflow_runs": self.history if "status=success" in path else self.recent}
         if path == f"git/commits/{OLD_HEAD}":
             return {"tree": {"sha": OLD_TREE}}
@@ -87,12 +93,12 @@ class ShadowTests(unittest.TestCase):
 
     def verify(self, run, lane, commit=None, base=None, head=None):
         if run["id"] == 8:
-            return self.old_result
+            return self.old_results[lane]
         if run["event"] == "push":
             self.assertEqual((commit, base, head), (BASE, None, None))
         else:
             self.assertEqual((commit, base, head), (MERGE, BASE, HEAD))
-        return self.result
+        return self.results[lane]
 
     def observe(self, prediction, reason, status=0):
         exit_status, lines = shadow.observe(self.event, self.env, START)
@@ -104,11 +110,18 @@ class ShadowTests(unittest.TestCase):
         lines = self.observe("Reuse", "verified_match")
         self.assertIn("/runs/8/attempts/2", lines[0])
         self.assertIn("/runs/10/job/100", lines[0])
+        self.assertIn("/runs/10/job/101", lines[1])
+        self.assertIn("/runs/8/job/80", lines[0])
+        self.assertIn("/runs/8/job/81", lines[1])
+        self.assertTrue(all("verified_match" in line for line in lines))
+        self.assertEqual([(call.args[0]["id"], call.args[1]) for call in self.proof.call_args_list],
+                         [(10, "26"), (10, "27"), (8, "26"), (8, "27")])
         self.identity.assert_called_once_with(MERGE)
         self.assertEqual(self.branch_reads, {"main": 2, "develop": 2, "feature/topic": 2})
 
     def test_changed_tree(self):
-        self.old_result["tree"] = OLD_TREE
+        for result in self.old_results.values():
+            result["tree"] = OLD_TREE
         self.observe("Fresh", "no_verified_source")
 
     def test_no_source(self):
@@ -118,18 +131,18 @@ class ShadowTests(unittest.TestCase):
     def test_self_and_newer_sources_are_excluded(self):
         self.history[:] = [self.run, dict(self.old, updated_at=WHEN)]
         self.observe("Fresh", "no_verified_source")
-        self.assertEqual(self.proof.call_count, 1)
+        self.assertEqual(self.proof.call_count, 2)
 
     def test_oversize_source_search_loses_only_optimization(self):
         self.history[:] = [self.old] * 21
         self.observe("Fresh", "no_verified_source")
-        self.assertEqual(self.proof.call_count, 1)
+        self.assertEqual(self.proof.call_count, 2)
 
     def test_unusable_source_loses_only_optimization(self):
         def expired(run, *args):
             if run["id"] == 8:
                 raise ValueError("private source detail")
-            return self.result
+            return self.verify(run, *args)
 
         self.proof.side_effect = expired
         lines = self.observe("Fresh", "no_verified_source")
@@ -139,8 +152,7 @@ class ShadowTests(unittest.TestCase):
         def changed(run, *args):
             if run["id"] == 8:
                 self.old = dict(self.old, run_attempt=3)
-                return self.old_result
-            return self.result
+            return self.verify(run, *args)
 
         self.proof.side_effect = changed
         self.observe("Fresh", "no_verified_source")
@@ -148,15 +160,30 @@ class ShadowTests(unittest.TestCase):
     def test_case_and_image_digest_mismatches(self):
         for field in ("cases", "images"):
             with self.subTest(field=field):
-                self.old_result = dict(self.result, job_id=80, commit=OLD_HEAD)
-                self.old_result[field] = {}
-                self.observe("Reject", "result_mismatch", 1)
+                self.old_results["26"] = dict(self.results["26"], job_id=80, commit=OLD_HEAD)
+                self.old_results["26"][field] = {}
+                lines = self.observe("Reject", "result_mismatch", 1)
+                self.assertIn("Lane 26", lines[0])
+                self.assertIn("result_mismatch", lines[0])
+                self.assertIn("Lane 27", lines[1])
+                self.assertIn("verified_match", lines[1])
 
     def test_current_proof_missing_or_carried(self):
-        self.proof.side_effect = ValueError("private proof detail")
+        def missing(run, lane, *args):
+            if lane == "27":
+                raise ValueError("private proof detail")
+            return self.verify(run, lane, *args)
+
+        self.proof.side_effect = missing
         lines = self.observe("Reject", "invalid_current_proof", 1)
+        self.assertIn("Lane 27", lines[0])
         self.assertNotIn("private proof detail", str(lines))
-        self.assertEqual(self.proof.call_count, 1)
+        self.assertEqual(self.proof.call_count, 2)
+        self.assertFalse(any("status=success" in call.args[0] for call in self.api.call_args_list))
+
+    def test_current_jobs_must_be_distinct(self):
+        self.results["27"]["job_id"] = self.results["26"]["job_id"]
+        self.observe("Reject", "invalid_current_proof", 1)
 
     def test_cancelled_current(self):
         self.run["conclusion"] = "cancelled"
@@ -170,6 +197,9 @@ class ShadowTests(unittest.TestCase):
         self.proof.assert_not_called()
 
     def test_wrong_workflow(self):
+        self.event["workflow_run"]["workflow_id"] = 467233936
+        self.observe("Reject", "invalid_event", 1)
+        self.event["workflow_run"]["workflow_id"] = shadow.WORKFLOW_ID
         self.run["path"] = "other"
         self.observe("Reject", "invalid_event", 1)
 
@@ -200,8 +230,7 @@ class ShadowTests(unittest.TestCase):
         def moved(run, *args):
             if run["id"] == 8:
                 self.run = dict(self.run, run_attempt=2)
-                return self.old_result
-            return self.result
+            return self.verify(run, *args)
 
         self.proof.side_effect = moved
         self.observe("Reject", "invalid_final_identity", 1)
@@ -223,12 +252,14 @@ class ShadowTests(unittest.TestCase):
         self.observe("Reject", "invalid_current_policy", 1)
 
     def test_develop_push(self):
-        self.run.update(event="push", head_sha=BASE, head_branch="develop",
-                        workflow_id=shadow.WORKFLOW_IDS["27"], path=shadow.evidence.WORKFLOWS["27"])
+        self.run.update(event="push", head_sha=BASE, head_branch="develop")
         self.event["workflow_run"] = deepcopy(self.run)
-        self.result["commit"] = BASE
+        self.results["27"]["commit"] = BASE
         self.history.clear()
-        self.observe("Fresh", "no_verified_source")
+        lines = self.observe("Fresh", "no_verified_source")
+        self.assertEqual(len(lines), 1)
+        self.assertIn("Lane 27", lines[0])
+        self.proof.assert_called_once_with(self.run, "27", BASE, None, None)
 
     def test_manual_promotion_observes_both_lanes_with_missing_actual(self):
         self.env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
@@ -239,7 +270,9 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(len(lines), 2)
         self.assertIn("Lane 26", lines[0])
         self.assertIn("Lane 27", lines[1])
-        self.assertIn("Fresh", lines[1])
+        self.assertIn("/runs/8/job/80", lines[0])
+        self.assertIn("/runs/8/job/81", lines[1])
+        self.assertTrue(all("current unavailable" in line for line in lines))
         self.assertTrue(all("actual unavailable" in line for line in lines))
         for key in ("GITHUB_ACTOR", "GITHUB_TRIGGERING_ACTOR"):
             with self.subTest(key=key), patch.dict(self.env, {key: "unrelated"}):
