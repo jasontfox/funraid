@@ -1,0 +1,316 @@
+import contextlib
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import Mock, patch
+from urllib import error, parse
+
+import testflight_notes as notes
+
+
+RELEASE_NOTES = "Improved log refresh.\nThanks for testing."
+APP_ID = "funraid"
+BUILD_ID = "build/id"
+PRE_ID = "pre"
+GROUP_ID = "internal/group"
+LOCALIZATION_ID = "localization/id"
+
+
+def resource(kind, identifier, relationships=None, **attrs):
+    item = {"type": kind, "id": identifier, "attributes": attrs}
+    if relationships:
+        item["relationships"] = relationships
+    return item
+
+
+def link(kind, identifier):
+    return {"data": {"type": kind, "id": identifier}}
+
+
+def build(identifier=BUILD_ID, app=APP_ID, group=GROUP_ID, state="VALID"):
+    return resource("builds", identifier, {
+        "app": link("apps", app),
+        "preReleaseVersion": link("preReleaseVersions", PRE_ID),
+        "betaGroups": {"data": [{"type": "betaGroups", "id": group}]},
+    }, version="1009", uploadedDate="2026-12-25T00:00:00Z", expired=False,
+                    buildAudienceType="INTERNAL_ONLY", processingState=state)
+
+
+def localization(text=RELEASE_NOTES, locale="en-US", identifier=LOCALIZATION_ID):
+    return resource("betaBuildLocalizations", identifier, locale=locale, whatsNew=text)
+
+
+def group(identifier=GROUP_ID):
+    return resource("betaGroups", identifier, isInternalGroup=True, hasAccessToAllBuilds=True)
+
+
+class Clock:
+    def __init__(self):
+        self.time = 0
+        self.sleeps = []
+
+    def monotonic(self):
+        return self.time
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
+        self.time += seconds
+
+
+class Fixture:
+    def __init__(self, url, data, method="GET", query=None):
+        self.url = url
+        self.query = query or {}
+        self.method = method
+        self.payload = {"data": data}
+        self.body = None
+
+
+class VerificationTests(unittest.TestCase):
+    def setUp(self):
+        self.clock = Clock()
+        self.budget = notes.Budget(now=self.clock.monotonic, sleep=self.clock.sleep)
+        self.opener = Mock()
+        self.opener.open.side_effect = self.open_fixture
+        self.token = Mock(return_value="synthetic.token.value")
+        self.api = notes.Apple(self.budget, self.token, self.opener)
+        self.report = {}
+        self.path = "/builds/build%2Fid"
+        self.search = Fixture("/builds", [build()], query={
+            "filter[app]": APP_ID, "filter[version]": "1009",
+            "filter[preReleaseVersion.version]": "0.25.1",
+            "filter[preReleaseVersion.platform]": "IOS", "include": "app,preReleaseVersion",
+        })
+        self.pre = Fixture(self.path + "/preReleaseVersion",
+                           resource("preReleaseVersions", PRE_ID, platform="IOS", version="0.25.1"))
+        self.localizations = Fixture(self.path + "/betaBuildLocalizations", [localization()])
+        self.detail = Fixture(self.path + "/buildBetaDetail", self.detail_data("IN_BETA_TESTING"),
+                              query={"include": "build"})
+        self.groups = Fixture("/apps/funraid/betaGroups", [group()], query={"limit": "200"})
+        self.membership = Fixture("/builds", [build()], query={
+            "filter[app]": APP_ID, "filter[id]": BUILD_ID, "filter[betaGroups]": GROUP_ID,
+            "include": "app,preReleaseVersion,betaGroups", "limit[betaGroups]": "50",
+        })
+        self.fixtures = [
+            Fixture("/apps", [resource("apps", APP_ID, bundleId=notes.BUNDLE_ID)],
+                    query={"filter[bundleId]": notes.BUNDLE_ID}),
+            self.search, self.pre, self.localizations, self.detail, self.groups, self.membership,
+        ]
+
+    def open_fixture(self, req, *, timeout):
+        item = self.fixtures.pop(0)
+        url = parse.urlsplit(req.full_url)
+        self.assertEqual(url.scheme, "https")
+        self.assertEqual(url.netloc, "api.appstoreconnect.apple.com")
+        self.assertEqual(url.path, "/v1" + item.url)
+        self.assertEqual(dict(parse.parse_qsl(url.query)), item.query)
+        self.assertEqual(req.get_method(), item.method)
+        self.assertEqual(req.get_header("Authorization"), "Bearer synthetic.token.value")
+        self.assertLessEqual(timeout, 20)
+        if item.body is not None:
+            self.assertEqual(json.loads(req.data), {"data": item.body})
+        else:
+            self.assertIsNone(req.data)
+        return io.BytesIO(json.dumps(item.payload).encode())
+
+    def detail_data(self, state, build_id=BUILD_ID):
+        return resource("buildBetaDetails", "detail", {"build": link("builds", build_id)},
+                        internalBuildState=state)
+
+    def verify(self):
+        notes.verify(self.api, self.budget, "0.25.1", "1009", RELEASE_NOTES, self.report)
+        self.assertEqual(self.fixtures, [])
+
+    def test_identical_notes_and_exact_internal_build(self):
+        self.verify()
+        self.assertEqual(self.report, {
+            "processing": "valid", "notes": "verified", "group_availability": "verified",
+            "build_id": BUILD_ID, "uploaded_at": "2026-12-25T00:00:00+00:00",
+        })
+        self.assertEqual(self.token.call_count, 7)
+
+    def test_create_notes_and_preserve_other_locale(self):
+        self.localizations.payload["data"] = [localization("Other", "fr-FR", "other")]
+        write = Fixture("/betaBuildLocalizations", localization(), method="POST")
+        write.body = {
+            "type": "betaBuildLocalizations",
+            "attributes": {"locale": "en-US", "whatsNew": RELEASE_NOTES},
+            "relationships": {"build": link("builds", BUILD_ID)},
+        }
+        self.fixtures[4:4] = [write, Fixture(self.localizations.url, [localization()])]
+        self.verify()
+
+    def setup_update(self, readback):
+        self.localizations.payload["data"] = [localization("Old")]
+        write = Fixture("/betaBuildLocalizations/localization%2Fid", localization(), method="PATCH")
+        write.body = {
+            "type": "betaBuildLocalizations", "id": LOCALIZATION_ID,
+            "attributes": {"whatsNew": RELEASE_NOTES},
+        }
+        self.fixtures[4:4] = [write, Fixture(self.localizations.url, [readback])]
+
+    def test_update_notes(self):
+        self.setup_update(localization())
+        self.verify()
+
+    def test_update_readback_mismatch_fails_without_repeating_write(self):
+        self.setup_update(localization("Not the release notes"))
+        with self.assertRaisesRegex(notes.VerificationError, "readback did not match"):
+            self.verify()
+        self.assertEqual(self.fixtures, [self.detail, self.groups, self.membership])
+        self.assertNotIn("notes", self.report)
+
+    def test_poll_absent_processing_and_pending_availability(self):
+        absent = Fixture("/builds", [], query=self.search.query)
+        processing = Fixture("/builds", [build(state="PROCESSING")], query=self.search.query)
+        pending = Fixture(self.detail.url, self.detail_data("PROCESSING"), query=self.detail.query)
+        no_membership = Fixture("/builds", [], query=self.membership.query)
+        self.fixtures[1:1] = [absent, processing, self.pre]
+        self.fixtures[7:7] = [pending, self.detail, self.groups, no_membership]
+        self.verify()
+        self.assertEqual(self.clock.sleeps, [30] * 4)
+
+    def test_reject_build_id_change_after_processing(self):
+        processing = Fixture("/builds", [build(state="PROCESSING")], query=self.search.query)
+        self.fixtures[1:1] = [processing, self.pre]
+        self.search.payload["data"] = [build(identifier="replacement")]
+        with self.assertRaisesRegex(notes.VerificationError, "changed during polling"):
+            self.verify()
+
+    def test_wrong_build_app(self):
+        self.search.payload["data"] = [build(app="wrong")]
+        with self.assertRaisesRegex(notes.VerificationError, "different app"):
+            self.verify()
+
+    def test_wrong_pre_release_version(self):
+        self.pre.payload["data"]["attributes"]["version"] = "0.25.2"
+        with self.assertRaisesRegex(notes.VerificationError, "exact iOS version"):
+            self.verify()
+
+    def test_disabled_or_unknown_processing_states_fail_closed(self):
+        for name, value in (
+            ("processingState", "UNRECOGNIZED"),
+            ("expired", True),
+            ("buildAudienceType", "APP_STORE_ELIGIBLE"),
+        ):
+            with self.subTest(name=name):
+                candidate = build()
+                candidate["attributes"][name] = value
+                with self.assertRaises(notes.VerificationError):
+                    notes.check_build(candidate, "1009", APP_ID)
+
+    def test_paginated_collection(self):
+        self.groups.payload["links"] = {"next": "https://secret.invalid/page"}
+        with self.assertRaisesRegex(notes.VerificationError, "pagination"):
+            self.verify()
+
+    def test_malformed_response(self):
+        self.localizations.payload["data"] = {"type": "betaBuildLocalizations"}
+        with self.assertRaisesRegex(notes.VerificationError, "Malformed"):
+            self.verify()
+
+    def test_wrong_build_beta_detail(self):
+        self.detail.payload["data"] = self.detail_data("IN_BETA_TESTING", build_id="wrong")
+        with self.assertRaisesRegex(notes.VerificationError, "different build"):
+            self.verify()
+
+    def test_ambiguous_group(self):
+        self.groups.payload["data"].append(group("second"))
+        with self.assertRaisesRegex(notes.VerificationError, "Expected one internal group"):
+            self.verify()
+
+    def test_membership_cannot_confirm_a_different_build(self):
+        self.membership.payload["data"] = [build(identifier="wrong")]
+        with self.assertRaisesRegex(notes.VerificationError, "different or invalid build"):
+            self.verify()
+
+    def test_membership_cannot_confirm_a_different_group(self):
+        self.membership.payload["data"] = [build(group="wrong")]
+        with self.assertRaisesRegex(notes.VerificationError, "did not link"):
+            self.verify()
+
+    def test_unavailable_membership_times_out_under_the_same_budget(self):
+        self.membership.payload["data"] = []
+        self.fixtures += [self.detail, self.groups, self.membership] * 39
+        with self.assertRaisesRegex(notes.VerificationError, "Timed out"):
+            self.verify()
+        self.assertEqual(self.clock.time, 1200)
+        self.assertEqual(self.report["notes"], "verified")
+        self.assertNotIn("group_availability", self.report)
+
+
+class TransportTests(unittest.TestCase):
+    def setUp(self):
+        self.opener = Mock()
+        self.api = notes.Apple(notes.Budget(), token=lambda: "REDACT_BEARER",
+                               opener=self.opener)
+
+    def test_bad_json_never_echoes_body(self):
+        self.opener.open.return_value = io.BytesIO(b'<html>REDACT_BODY</html>')
+        with self.assertRaisesRegex(notes.VerificationError, "^Malformed App Store Connect JSON.$"):
+            self.api.call("/apps")
+
+    def test_http_error_does_not_echo_body_or_url(self):
+        self.opener.open.side_effect = error.HTTPError("https://REDACT_URL", 403,
+                                                       "REDACT_REASON", None,
+                                                       io.BytesIO(b"REDACT_BODY"))
+        with self.assertRaisesRegex(notes.VerificationError,
+                                    "^App Store Connect returned an HTTP error.$"):
+            self.api.call("/apps")
+
+    def test_reject_oversized_response(self):
+        stream = Mock(spec=io.BytesIO, wraps=io.BytesIO(b"x" * (notes.MAX_RESPONSE + 2)))
+        self.opener.open.return_value = contextlib.closing(stream)
+        with self.assertRaisesRegex(notes.VerificationError, "size limit"):
+            self.api.call("/apps")
+        stream.read.assert_called_once_with(notes.MAX_RESPONSE + 1)
+
+    def test_redirect_handler_denies_redirect(self):
+        self.assertIsNone(notes.NoRedirect().redirect_request(
+            None, None, 302, None, None, "https://untrusted.example"
+        ))
+
+    def test_opaque_ids_are_encoded(self):
+        self.assertEqual(notes.path_id("../alpha+δ?"), "..%2Falpha%2B%CE%B4%3F")
+        self.assertEqual(notes.path_id(".."), "%2E%2E")
+
+    def test_token_key_goes_only_in_stdin(self):
+        credentials = {
+            "APP_STORE_CONNECT_KEY_BASE64": "c3ludGhldGljCg==",
+            "APP_STORE_CONNECT_KEY_ID": "SYNTHETIC",
+            "APP_STORE_CONNECT_ISSUER_ID": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+        }
+        with patch.dict(os.environ, credentials), patch.object(notes.subprocess, "run") as run:
+            run.return_value.stdout = "test.token.minted"
+            self.assertEqual(notes.make_token(), "test.token.minted")
+            args, kwargs = run.call_args
+            self.assertEqual(args[0][:2], ["ruby", "-e"])
+            for secret in credentials.values():
+                self.assertNotIn(secret, " ".join(args[0]))
+                self.assertNotIn(secret, kwargs["env"].values())
+            self.assertEqual(json.loads(kwargs["input"])["key"],
+                             credentials["APP_STORE_CONNECT_KEY_BASE64"])
+            self.assertEqual(kwargs["stderr"], notes.subprocess.DEVNULL)
+
+
+class InputTests(unittest.TestCase):
+    def test_remove_only_one_final_lf_and_preserve_unicode(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "0.25.1.md"
+            path.write_bytes("  Log refresh ✓\n\n".encode())
+            with patch.dict(os.environ, {"VERSION": "0.25.1", "GITHUB_RUN_NUMBER": "9"}):
+                with patch.object(notes, "Path", return_value=Path(directory)):
+                    self.assertEqual(notes.read_inputs(), ("0.25.1", "1009", "  Log refresh ✓\n"))
+
+    def test_main_redacts_credentials_and_reports_unconfirmed_receipt(self):
+        stdout = io.StringIO()
+        stderr = io.StringIO()
+        with patch.dict(os.environ, {"APP_STORE_CONNECT_KEY_BASE64": "REDACT_KEY"}, clear=True):
+            with patch.object(notes, "read_inputs", return_value=("0.25.1", "1009", "REDACT_NOTES")):
+                with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    self.assertEqual(notes.main(), 1)
+        self.assertNotIn("REDACT", stdout.getvalue() + stderr.getvalue())
+        self.assertEqual(json.loads(stdout.getvalue())["tester_receipt"], "unconfirmed")
