@@ -57,3 +57,37 @@ Use offline fixtures for each failure below. Do not send a live challenge to the
 | Wrong dispatch ref | Reject in the workflow conditions and again during dispatch validation before credentials. |
 
 If bootstrap verification fails, freeze main, revert through a protected PR and check release state before any separately authorized develop deployment.
+
+## Detailed Implementation Plan
+
+Prepare the three workstreams in parallel on feature/bootstrap-trunk. Paths below are relative to .github/scripts unless otherwise specified. Commit each phase only after its focused tests pass. Run tests from the repository root with `python3 -B -m unittest discover -s .github/scripts -p 'test_evidence_NAME.py'` for each named test module. Keep old develop in its own ref. Preserve existing artifact schemas, job names, simulator steps and dispatch inputs.
+
+### 1. Candidate and proof reader
+
+Gate builder and fixture tester — Modify ci_gate.py, shadow_proof.py, verify_evidence.py, test_evidence_gate.py, test_evidence_shadow_proof.py and test_evidence_verifier.py.
+
+- Accept only main PRs in target. Use shadow.pull_target(records, "main", head, branch) with the actual head branch. Preserve the nine-element target tuple with main in both tip positions. Require exactly one open PR and validate any supplied run PR association. Retain policy_review and recheck the ordered merge, head and base after verification. Resolve historical PR proof sources against main. Dispatch proof metadata requires main. Legacy develop push fixtures can remain readable offline but no longer qualify for selection.
+- Compare base and merge via complete Git raw diff with -z, no renames, no external diff, no text conversion. Require nonempty paths and both existing sides mode 100644. Permit only root README.md, CONTRIBUTING.md or direct Markdown files in docs/designs with safe ASCII names, excluding instruction files such as AGENTS.md. Reject unfamiliar records and mixed paths. Prohibit release/* branches and policy changes from exemption.
+- On eligible docs select both outputs docs. Extend gate markers for docs only in PR parsing. Keep DECISION strict for delivery. Recompute eligibility in verify and require two docs markers with both jobs skipped, zero steps and no runner. Reject a single docs marker. On policy change always require acknowledgment and both fresh. Remove observe’s blanket policy mismatch rejection only after these checks. Require the same exact completed job set including skipped upload and confirmation when observing. Preserve observation via ci_gate.observe(run) returning sanitized summary lines.
+- Test valid additions, deletions, mixed or empty diffs, executable bits, symlinks, stale head/base, reversed parents, carried jobs, wrong source base, forged markers and missing or duplicate acknowledgments. Run gate, shadow_proof and verifier modules.
+
+### 2. Main delivery and version
+
+Delivery builder and fixture tester — Modify internal-testflight.sh only if a branch check needs changing, delivery.py, testflight-rerun.py, test_evidence_delivery.py, test_evidence_history.py and repository paths .github/workflows/internal-testflight.yml, Funraid.xcodeproj/project.pbxproj and docs/internal-testflight.md. Create release-notes/0.25.2.md and test_evidence_trunk.py. Delete pilot_readback.py, test_evidence_pilot.py and .github/workflows/pilot-readback.yml.
+
+- Replace PR targets with [main], remove push, preserve workflow_dispatch names, types and defaults. Use refs/heads/main in concurrency, upload, shell validation and confirmation. Replace develop in the current dispatch and retry identity checks with main. Require the protected main tip equals the exact commit and keep tag, evidence and prior-attempt checks. Require build number above 1079. Do not change the counter, environment rules, switch or retained develop.
+- Use the proposed paragraph above verbatim with one final LF. Change only the two MARKETING_VERSION entries. Add an interim notice to docs/internal-testflight.md explaining the freeze, exact PR acknowledgment, publisher check, retained rollback SHA and deferred release procedure. Correct active dispatch examples without implying live authorization.
+- Test wrong ref, wrong workflow revision, stale tip, historical dispatch mismatch and old build floor. Verify the trigger and guards including skipped credential jobs, exact input compatibility and no push. Run delivery, history and trunk tests, bash syntax and actionlint with only the known queue and xcode-27 exceptions.
+
+### 3. Protected publisher
+
+Publisher builder and fixture tester — Modify ci_shadow.py, test_evidence_shadow.py and repository path .github/workflows/ci-shadow.yml. Create publisher.py and test_evidence_publisher.py.
+
+- Retain existing helpers used by phase 1. Limit eligible_event to PRs. Replace the workflow entry point with workflow_run completed for Internal TestFlight. Restrict to PR runs in the canonical repository on protected main. Serialize with a publisher-specific concurrency key containing workflow_run.head_sha, cancel-in-progress false and queue max. Only this job can write statuses. Give it contents, actions and pull-requests read. Pin checkout by full action SHA at github.sha, credentials persistence off. Run only protected code.
+- Validate trusted_main, event repository and run via completion, exact actor IDs and logins, workflow ID 456963401 and path. Resolve one open same-repo owner PR by head, protected base and branch with matching SHA before attributing status. Independently verify the workflow file from the synthetic merge as a regular blob against main. Permit changes only under exact acknowledgment and fresh coverage. Never check out the PR or evaluate its scripts. Use ci_gate.observe for success. Re-read identity immediately before writing. Ignore unrelated or superseded completions. Current failures and invalid evidence with attributable head get failure and a nonzero exit. Missing identity or failed publication fails closed.
+- POST via gh api to repos/jasontfox/funraid/statuses/{validated head}, context `Funraid / protected simulator`, fixed description and state success or failure, target_url https://github.com/jasontfox/funraid/actions/runs/{publisher run ID}. Check returned fields. Keep writes separate from proof acquisition. Print fixed errors, never raw responses or candidate content.
+- Test success and failure payloads, stale completion, actor mismatch, fork, duplicate acknowledgment, base/head movement during verification, wrong parents, invalid blob, failed API writes and supersession. Run shadow and publisher tests. Integrate only after phase 1.
+
+### 4. Bootstrap verification
+
+An independent tester runs all test_evidence*.py modules on Linux and SSH macbook in a disposable checkout. Check the diff, both YAML files and script syntax. An independent reviewer checks the final SHA before the owner acknowledgment. Open one PR to main with the exact acknowledgment, proposed version and What to Test. Verify the live merge ref and both simulator proofs with the previous protected reader and the new reader, including 50 targeted and 221 full iOS 26 cases, 221 full iOS 27 cases and both baseline screenshots. Confirm skipped credential jobs. Record runs, attempts, manual review and refs. Recheck the acknowledgment, current head, base, merge and proof before merging with --match-head-commit. Fetch and verify the landed parents and tree. No reconciliation to develop or live release. Stop before step 6.
