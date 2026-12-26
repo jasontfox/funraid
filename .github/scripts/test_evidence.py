@@ -86,7 +86,7 @@ class EvidenceTests(unittest.TestCase):
                 evidence.identity(self.commit)
 
     def test_valid_lanes(self):
-        for lane, event in (("26", "pull_request"), ("27", "pull_request"),
+        for lane, event in (("26", "pull_request"), ("26", "push"), ("27", "pull_request"),
                             ("27", "push"), ("27", "workflow_dispatch")):
             with self.subTest(lane=lane, event=event):
                 manifest = manifest_for(lane, self.identity)
@@ -148,7 +148,7 @@ class EvidenceTests(unittest.TestCase):
             (("schema",), True),
             (("run_id",), 1.0),
             (("attempt",), 0),
-            (("event",), "push"),
+            (("event",), "workflow_dispatch"),
             (("suites", "full", "cases", 0, "extra"), True),
             (("extra",), True),
         )
