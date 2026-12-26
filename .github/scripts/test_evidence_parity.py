@@ -87,7 +87,11 @@ class EvidenceParityTests(unittest.TestCase):
 class RerunHistoryTests(unittest.TestCase):
     def setUp(self):
         self.test_job = self.job(rerun.TEST_JOB, conclusion="success", runner_id=1)
-        self.skipped_job = self.job(INTEGRATED_JOB)
+        self.skipped_jobs = [
+            self.job(name) for name in (
+                INTEGRATED_JOB, "Select simulator coverage", "Verify simulator coverage",
+            )
+        ]
         self.upload_job = self.job(rerun.UPLOAD_JOB)
 
     def job(self, name, **fields):
@@ -102,37 +106,48 @@ class RerunHistoryTests(unittest.TestCase):
             rerun.check_attempt(RUN, HEAD, ATTEMPT - 1)
         api.assert_called_once_with(f"actions/runs/{RUN}/attempts/{ATTEMPT - 1}/jobs?per_page=100")
 
-    def test_accepts_skipped_compatibility_job_with_existing_history(self):
+    def test_accepts_skipped_dispatch_jobs_with_existing_history(self):
         self.check([self.test_job])
         self.check([self.test_job, self.upload_job])
-        self.check([self.test_job, self.skipped_job])
-        self.check([self.test_job, self.skipped_job, self.upload_job])
-        self.skipped_job["runner_id"] = 0
-        self.check([self.test_job, self.skipped_job, self.upload_job])
+        self.check([self.test_job, self.skipped_jobs[0]])
+        self.check([self.test_job, *self.skipped_jobs, self.upload_job])
+        self.check([
+            self.test_job,
+            *[{**job, "runner_id": 0} for job in self.skipped_jobs],
+            self.upload_job,
+        ])
 
-    def test_rejects_executed_or_malformed_compatibility_job(self):
-        for fields in [
+    def test_rejects_executed_or_malformed_skipped_dispatch_job(self):
+        malformed_fields = [
             {"conclusion": "success"}, {"runner_id": 123}, {"status": "in_progress"},
             {"runner_id": False}, {"runner_id": 0.0}, {"runner_id": "0"},
             {"head_sha": BASE}, {"run_id": RUN + 1},
             {"steps": [{"name": "Check evidence fixtures", "conclusion": "success"}]},
             {"steps": None}, {"steps": {}}, {"steps": ""},
-        ]:
-            with self.subTest(fields=fields):
-                with self.assertRaises(ValueError):
-                    self.check([self.test_job, {**self.skipped_job, **fields}, self.upload_job])
+        ]
+        for job in self.skipped_jobs:
+            for fields in malformed_fields:
+                with self.subTest(name=job["name"], fields=fields):
+                    with self.assertRaises(ValueError):
+                        self.check([self.test_job, {**job, **fields}, self.upload_job])
+            for field in ("status", "conclusion", "runner_id", "steps"):
+                with self.subTest(name=job["name"], missing=field):
+                    incomplete = job.copy()
+                    del incomplete[field]
+                    with self.assertRaises(KeyError):
+                        self.check([self.test_job, incomplete, self.upload_job])
 
     def test_rejects_incomplete_unexpected_or_duplicate_history(self):
         for jobs, count in [
-            ([self.test_job, self.skipped_job], 3),
+            ([self.test_job, *self.skipped_jobs], 5),
             ([self.test_job, self.job("Unexpected simulator tests")], 2),
-            ([self.test_job, self.skipped_job, self.skipped_job], 3),
+            *[([self.test_job, job, job], 3) for job in self.skipped_jobs],
         ]:
             with self.subTest(jobs=jobs, count=count):
                 with self.assertRaises(ValueError):
                     self.check(jobs, total_count=count)
 
-    def test_skipped_compatibility_job_cannot_override_upload_guard(self):
+    def test_skipped_dispatch_jobs_cannot_override_upload_guard(self):
         upload_step = {"name": rerun.UPLOAD_STEP, "status": "completed"}
         for conclusion, steps in [
             ("success", []),
@@ -143,12 +158,12 @@ class RerunHistoryTests(unittest.TestCase):
             with self.subTest(conclusion=conclusion, steps=steps):
                 upload = {**self.upload_job, "conclusion": conclusion, "steps": steps}
                 with self.assertRaises(ValueError):
-                    self.check([self.test_job, self.skipped_job, upload])
+                    self.check([self.test_job, *self.skipped_jobs, upload])
         upload = {
             **self.upload_job, "conclusion": "failure", "runner_id": 1,
             "steps": [{**upload_step, "conclusion": "skipped"}],
         }
-        self.check([self.test_job, self.skipped_job, upload])
+        self.check([self.test_job, *self.skipped_jobs, upload])
 
 
 if __name__ == "__main__":
