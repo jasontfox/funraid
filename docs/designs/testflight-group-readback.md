@@ -16,7 +16,7 @@ Independently require the exact build ID in the selected group’s own builds re
 
 After promotion and sync, a temporary manual workflow checks the accepted pilot.
 
-1. Accept only workflow_dispatch without inputs in jasontfox/funraid. Require actor and triggering actor jasontfox, exact refs/heads/develop, ref_protected true and attempt one.
+1. Accept only workflow_dispatch without inputs in jasontfox/funraid. Require the owner, protected develop and first attempt as specified below.
 2. Use the existing testflight environment. Pin checkout to github.sha with persisted credentials disabled. Verify that the protected develop API tip still equals github.sha before the step with Apple secrets.
 3. Pin version, number, Apple build ID and tagged notes digest. Use the production verifier with a GET-only transport guard and require unchanged notes.
 4. Remove the check from main during bootstrap. The retained develop copy remains subject to the existing environment restrictions until transfer.
@@ -31,16 +31,29 @@ Test missing, conflicting and malformed responses independently. Verify the exac
 
 ## Detailed Implementation Plan
 
-### Parallel changes
+Prepare both builders’ changes and the tester’s fixtures in parallel. Integrate each phase with its tests before pushing. Use only the files listed below.
 
-The parser builder owns .github/scripts/testflight_notes.py. Preserve verify’s existing callers. Add a keyword-only expected_build_id defaulting to None. When supplied, require exact identity before reading notes and require an exact existing en-US localization without mutation. Preserve live upsert behavior otherwise. Add a read_only flag to Apple that rejects any non-GET or body before token creation.
+### Phase 1. Parser and fixtures
 
-In confirm_availability retain the build-specific detail endpoint without requesting include. Validate supplied reverse linkage and allow omission or links only. Reject explicit null, wrong type or conflicting IDs. Keep the existing state handling. Request limit 200 and fields[betaGroups]=isInternalGroup,hasAccessToAllBuilds on the app groups endpoint. Reject invalid internal flags. Validate present internal all-builds values as booleans. Use the selection rules above. Require the build ID in GET /betaGroups/{escaped group ID}/relationships/builds with limit 200 using collection(..., "builds"). Keep the existing poll budget. Prefix failures with the current stage (detail, groups or membership) and preserve fixed safe errors.
+- Parser builder — Modify `.github/scripts/testflight_notes.py`. Preserve existing callers. Add keyword-only expected_build_id=None to verify. When supplied, require exact identity before reading notes and an exact existing en-US localization without mutation. Preserve live upsert otherwise. Add read_only=False to Apple. When true, reject any non-GET or body before token creation.
+- Keep the build-specific detail endpoint without requesting include. Accept absent reverse linkage or links only. Reject explicit null, wrong type or conflicting IDs. Keep state handling. Request limit 200 and fields[betaGroups]=isInternalGroup,hasAccessToAllBuilds on the app groups endpoint.
+- Require boolean isInternalGroup for every group. Ignore external groups. For internal groups accept omitted hasAccessToAllBuilds or a boolean only. Reject null, wrong types, duplicate JSON keys and duplicate resource IDs. Apply the selection rules above. Require the exact ID in GET /betaGroups/{escaped group ID}/relationships/builds with limit 200 using collection(..., "builds"). Preserve document’s rejection of nonempty links.next and the polling budget. Prefix errors with detail, groups or membership and preserve safe fixed messages.
+- Tester — Modify `.github/scripts/test_evidence_notes.py`. Update requests and identifier fixtures. Cover omitted and contradictory linkage, ambiguous and external groups, absent and false flags, multiple IDs, malformed, duplicate, missing and paginated membership, timeout and stage errors. Test wrong identity and notes, transport refusal before credentials and live upsert. Require `python3 -B -m unittest discover -s .github/scripts -p test_evidence_notes.py` from the root.
 
-The workflow builder owns .github/workflows/pilot-readback.yml and .github/scripts/pilot_readback.py. Use a 25-minute ubuntu-latest job with contents read only and the existing pinned checkout. Apply the guards above, using gh api with github.token in a separate step. Scope only the three existing App Store Connect secrets to the Python step. Verify release-notes/0.25.1.md SHA-256 7a974518787bedd5877d1db016cd8e47883f792af2997ff70118770082da2708. Remove its final LF and call verify with Apple(budget, read_only=True), version 0.25.1, number "1079" and expected_build_id="c6e861e2-0579-4732-b313-ebc46d16b735". Require verified notes, valid processing and verified group availability. Emit only the existing sanitized report and fixed errors.
+### Phase 2. Protected readback
 
-The tester owns .github/scripts/test_evidence_notes.py and a pilot test module matching test_evidence*.py. Update expected requests and identifier fixtures. Test absent reverse linkage, contradictory linkage, ambiguous and external groups, missing and false flags, multiple build IDs, malformed, duplicate, missing and paginated membership, timeout and stage errors. Cover wrong build ID, digest and notes, transport refusal before credentials, existing live upsert and the workflow guards. Run all evidence tests on Linux and via SSH macbook after integration. Check workflow syntax with actionlint.
+- Workflow builder — Create `.github/workflows/pilot-readback.yml` and `.github/scripts/pilot_readback.py`. After phase 1 passes, integrate a 25-minute ubuntu-latest job with contents read only and the existing pinned checkout. Require this job condition.
+
+```
+github.event_name == 'workflow_dispatch' && github.repository == 'jasontfox/funraid' &&
+github.actor == 'jasontfox' && github.triggering_actor == 'jasontfox' &&
+github.ref == 'refs/heads/develop' && github.ref_protected && github.run_attempt == '1'
+```
+
+- In a separate step with GH_TOKEN from github.token require `test "$(gh api repos/jasontfox/funraid/branches/develop --jq 'select(.protected == true) | .commit.sha')" = "$GITHUB_SHA"`. Any lookup failure or mismatch stops the job. Scope the three existing App Store Connect secrets to the Python step.
+- Verify release-notes/0.25.1.md SHA-256 7a974518787bedd5877d1db016cd8e47883f792af2997ff70118770082da2708. Remove its final LF and call verify with Apple(budget, read_only=True), version 0.25.1, number "1079" and expected_build_id="c6e861e2-0579-4732-b313-ebc46d16b735". Require verified notes, valid processing and verified group availability. Emit only the existing sanitized report and fixed errors.
+- Tester — Create `.github/scripts/test_evidence_pilot.py`. Check digest, identity, pinned invocation and workflow guards. Require `actionlint .github/workflows/pilot-readback.yml` and `python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py'` from the root. Repeat the Python command on a clean copy via SSH macbook.
 
 ### Delivery and rollback
 
-Review the combined diff before the owner policy acknowledgment. Require fresh hosted tests and protected verification through develop and release PRs. Reconcile main to develop and verify both refs. Dispatch the read-only workflow once on protected develop and require the pinned result. If readback fails, keep delivery paused and use the stage to direct a reviewed repair. Revert via protected PR if necessary. Never rebuild the accepted pilot.
+Review the combined diff before the owner policy acknowledgment. Require fresh iOS 26 targeted and full plus iOS 27 full hosted proofs on one attempt and protected observer verification through develop and release PRs. Reconcile main to develop and verify both refs. Dispatch the read-only workflow once on protected develop and require the pinned result. If readback fails, keep delivery paused and use the stage to direct a reviewed repair. Revert via protected PR if necessary. Never rebuild the accepted pilot.
