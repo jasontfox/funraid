@@ -58,7 +58,7 @@ class AcquisitionTests(unittest.TestCase):
             self.assertNotIn("GH_TOKEN", call.kwargs["env"])
 
 
-class ProofTests(unittest.TestCase):
+class ProofFixture:
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -118,7 +118,7 @@ class ProofTests(unittest.TestCase):
                 return self.fixture.archives[kind]
         self.fail(f"Unexpected download {path}")
 
-    def verify_fixture(self, lane, commit, directory, base=None, head=None):
+    def verify_fixture(self, lane, commit, directory, base=None, head=None, *, current=None):
         directory = Path(directory)
         self.verified_dirs.append(directory)
         self.assertEqual((lane, commit), (self.fixture.lane, self.fixture.commit))
@@ -126,7 +126,7 @@ class ProofTests(unittest.TestCase):
         self.assertNotIn("GH_TOKEN", os.environ)
         self.assertNotEqual(directory, self.directory)
         self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
-        return self.verify(lane, commit, directory, base, head, now=NOW)
+        return self.verify(lane, commit, directory, base, head, now=NOW, current=current)
 
     def collect(self, **kwargs):
         fixture = self.fixture
@@ -149,6 +149,8 @@ class ProofTests(unittest.TestCase):
             fetch.assert_called_once_with(fixture.commit)
         return result
 
+
+class ProofTests(ProofFixture, unittest.TestCase):
     def test_historical_pr_uses_checkout_and_returns_exact_verified_results(self):
         fixture = self.prepare()
         result = self.collect()
