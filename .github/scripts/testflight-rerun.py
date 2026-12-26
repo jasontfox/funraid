@@ -43,12 +43,14 @@ def check_attempt(run_id, head_sha, attempt):
         ):
             raise ValueError(f"attempt {attempt} returned unexpected job history")
         names.add(name)
-        if name == COMPATIBILITY_JOB and (
-            job["conclusion"] != "skipped"
-            or job["runner_id"] not in (None, 0)
-            or job["steps"] != []
-        ):
-            raise ValueError(f"attempt {attempt} returned unexpected compatibility job history")
+        if name == COMPATIBILITY_JOB:
+            runner_id = job["runner_id"]
+            if (
+                job["conclusion"] != "skipped"
+                or (runner_id is not None and (type(runner_id) is not int or runner_id != 0))
+                or job["steps"] != []
+            ):
+                raise ValueError(f"attempt {attempt} returned unexpected compatibility job history")
         if name == UPLOAD_JOB:
             upload = job
 
