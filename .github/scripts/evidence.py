@@ -13,13 +13,18 @@ ROOT = Path(__file__).resolve().parents[2]
 INVENTORY = "docs/designs/ci-baseline-cases.json"
 SCHEME = "Funraid.xcodeproj/xcshareddata/xcschemes/Funraid.xcscheme"
 POLICY_PATHS = (".github", "FunraidTests", "Funraid.xcodeproj", "scripts", INVENTORY)
+PROJECT = b"Funraid.xcodeproj/project.pbxproj"
+VERSION_SETTINGS = {
+    b"MARKETING_VERSION": rb"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}",
+    b"CURRENT_PROJECT_VERSION": rb"[1-9][0-9]*",
+}
 WORKFLOWS = {
     "26": ".github/workflows/internal-testflight.yml",
     "27": ".github/workflows/internal-testflight.yml",
 }
 JOB_KEYS = {"26": "test26", "27": "test"}
 EVENTS = {
-    "26": ("pull_request",),
+    "26": ("pull_request", "push"),
     "27": ("pull_request", "push", "workflow_dispatch"),
 }
 ENVIRONMENT_FIELDS = (
@@ -140,6 +145,59 @@ def _tree_digest(commit, paths):
     return hashlib.sha256(_git("ls-tree", "-r", "-z", commit, "--", *paths)).hexdigest()
 
 
+def _split_policy(records):
+    projects = []
+    other = []
+    for record in records.split(b"\0"):
+        metadata, _, path = record.partition(b"\t")
+        if path == PROJECT:
+            projects.append(metadata)
+        else:
+            other.append(record)
+    if len(projects) == 1:
+        project = re.fullmatch(rb"100644 blob ([0-9a-f]{40})", projects[0])
+        if project:
+            return other, project.group(1).decode("ascii")
+    return other, None
+
+
+def _normalized_project(blob):
+    size = int(_git("cat-file", "-s", blob))
+    if size > 1024 * 1024:
+        return None
+    contents = _git("cat-file", "blob", blob)
+    for setting, number in VERSION_SETTINGS.items():
+        assignment = re.compile(
+            rb"^([ \t]*" + setting + rb"[ \t]*=[ \t]*)"
+            rb"(" + number + rb")([ \t]*;[ \t]*\r?)$",
+            re.MULTILINE,
+        )
+        matches = list(assignment.finditer(contents))
+        if (
+            len(matches) != 2 or matches[0][2] != matches[1][2]
+            or len(re.findall(rb"\b" + setting + rb"\b", contents)) != 2
+        ):
+            return None
+        contents = assignment.sub(rb"\g<1>__VERSION__\g<3>", contents)
+    return contents
+
+
+def same_policy(left, right):
+    """Compare policy trees, allowing only the app version and build to differ."""
+    if any(not _matches(OBJECT_ID, commit) for commit in (left, right)):
+        raise ValueError("Expected full lowercase Git object IDs")
+    left_records = _git("ls-tree", "-r", "-z", left, "--", *POLICY_PATHS)
+    right_records = _git("ls-tree", "-r", "-z", right, "--", *POLICY_PATHS)
+    if hashlib.sha256(left_records).digest() == hashlib.sha256(right_records).digest():
+        return True
+    left_other, left_blob = _split_policy(left_records)
+    right_other, right_blob = _split_policy(right_records)
+    if left_other != right_other or left_blob is None or right_blob is None:
+        return False
+    normalized = _normalized_project(left_blob)
+    return normalized is not None and normalized == _normalized_project(right_blob)
+
+
 def identity(commit):
     """Compute the tested identity and require the trusted checkout's policy."""
     if not _matches(OBJECT_ID, commit):
@@ -152,7 +210,7 @@ def identity(commit):
     policy = _tree_digest(commit, POLICY_PATHS)
     fixtures = _tree_digest(commit, ("FunraidTests",))
     if commit != trusted and (
-        policy != _tree_digest(trusted, POLICY_PATHS)
+        not same_policy(commit, trusted)
         or fixtures != _tree_digest(trusted, ("FunraidTests",))
     ):
         raise ValueError("Tested policy or fixtures differ from the trusted checkout")

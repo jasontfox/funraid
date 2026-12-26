@@ -141,23 +141,19 @@ def _checkout(log, interval):
     return fetch(outputs[0])
 
 
-def _proof(run, lane, commit, base, head, directory):
+def _proof(run, lane, commit, base, head, directory, *, current=None):
     now = datetime.now(timezone.utc)
+    verifier.verify_run_metadata(run, lane, commit, current=current)
     run_id, attempt = run["id"], run["run_attempt"]
-    require(verifier.positive(run_id) and verifier.positive(attempt), "invalid run or attempt")
     endpoint = f"actions/runs/{run_id}"
-    match(run, {
-        **verifier.SUCCESS, "workflow_id": verifier.WORKFLOW_IDS[lane],
-        "path": evidence.WORKFLOWS[lane],
-    }, "unexpected run")
     _repo(run["repository"])
     _repo(run["head_repository"])
     for field in ("actor", "triggering_actor"):
         match(run[field], {"login": "jasontfox"}, "unexpected workflow actor")
     require(verifier.git_id(run["head_sha"]), "invalid run head")
     is_pr = run["event"] == "pull_request"
-    require(is_pr or (lane == "27" and run["event"] == "push"
-                      and run["head_branch"] == "develop"), "unexpected run event")
+    require(is_pr or (run["event"] == "push" and run["head_branch"] == "develop"),
+            "unexpected run event")
 
     _save_json(directory / "run.json", run)
     jobs = _records(directory, f"{endpoint}/attempts/{attempt}/jobs?per_page=100", "jobs")
@@ -187,7 +183,7 @@ def _proof(run, lane, commit, base, head, directory):
         (directory / filename).write_bytes(_download(f"actions/artifacts/{artifact['id']}/zip", limit))
 
     with _without_tokens():
-        verified = verifier.verify(lane, commit, directory, base, head)
+        verified = verifier.verify(lane, commit, directory, base, head, current=current)
     require(verified == (run_id, attempt), "unexpected verified run")
     artifact, digest = verifier.verify_artifact(artifacts, evidence_name, run, (start, end), now, 30)
     manifest = verifier.decode(verifier.read_archive(
@@ -202,11 +198,11 @@ def _proof(run, lane, commit, base, head, directory):
     }
 
 
-def proof(run, lane, commit=None, base=None, head=None):
+def proof(run, lane, commit=None, base=None, head=None, *, current=None):
     """Return the verified tested tree, job and comparable simulator results."""
     try:
         with TemporaryDirectory(prefix="ci-shadow-") as private:
-            return _proof(run, lane, commit, base, head, Path(private))
+            return _proof(run, lane, commit, base, head, Path(private), current=current)
     except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, OSError,
             subprocess.SubprocessError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
         raise ValueError("Simulator proof unavailable") from None

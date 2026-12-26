@@ -122,12 +122,24 @@ def merge_parents(commit):
     ).split()
 
 
-def verify_run(run, lane, commit, base, head):
+def verify_run_metadata(run, lane, commit, *, current=None):
     match(run, {
-        **SUCCESS, "workflow_id": WORKFLOW_IDS[lane],
+        "workflow_id": WORKFLOW_IDS[lane],
         "path": evidence.WORKFLOWS[lane],
     }, "unexpected workflow run")
     require(positive(run["id"]) and positive(run["run_attempt"]), "invalid run identity")
+    if current is None:
+        match(run, SUCCESS, "unexpected workflow run")
+    else:
+        require(type(current) is tuple and len(current) == 2 and all(map(positive, current))
+                and current == (run["id"], run["run_attempt"]) and git_id(commit),
+                "invalid current proof identity")
+        require("conclusion" in run, "missing workflow conclusion")
+        match(run, {"status": "in_progress", "conclusion": None}, "unexpected workflow run")
+
+
+def verify_run(run, lane, commit, base, head, *, current=None):
+    verify_run_metadata(run, lane, commit, current=current)
     match(run["repository"], {"id": REPOSITORY_ID}, "unexpected repository")
     match(run["repository"]["owner"], {"id": OWNER_ID}, "unexpected owner")
     match(run["head_repository"], {"id": REPOSITORY_ID}, "unexpected head repository")
@@ -139,7 +151,7 @@ def verify_run(run, lane, commit, base, head):
         match(run, {"head_sha": head}, "unexpected PR head")
         require(merge_parents(commit) == [commit, base, head], "unexpected PR merge parents")
     else:
-        require(lane == "27" and run["event"] in ("push", "workflow_dispatch"),
+        require(run["event"] == "push" or (lane == "27" and run["event"] == "workflow_dispatch"),
                 "unexpected workflow event")
         require(base is None and head is None, "PR parents supplied for a non-PR event")
         match(run, {"head_branch": "develop", "head_sha": commit}, "unexpected develop SHA")
@@ -280,12 +292,12 @@ def read_archive(path, names, limit, artifact, digest):
         return result
 
 
-def verify(lane, commit, directory, base=None, head=None, now=None):
+def verify(lane, commit, directory, base=None, head=None, now=None, *, current=None):
     require(lane in WORKFLOW_IDS and git_id(commit), "invalid lane or commit")
     if now is None:
         now = datetime.now(timezone.utc)
     run = decode(read_limited(directory / "run.json", 8 * MIB))
-    verify_run(run, lane, commit, base, head)
+    verify_run(run, lane, commit, base, head, current=current)
     start, end, steps = verify_job(
         records(directory, "jobs"), run, lane, now,
     )

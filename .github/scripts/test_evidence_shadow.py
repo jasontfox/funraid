@@ -52,7 +52,7 @@ class ShadowTests(unittest.TestCase):
         self.history = [self.old]
         self.branch_reads = {}
         self.patch(shadow.evidence, "_git", return_value=MAIN.encode())
-        self.digest = self.patch(shadow.evidence, "_tree_digest", return_value="policy")
+        self.same_policy = self.patch(shadow.evidence, "same_policy", return_value=True)
         self.identity = self.patch(shadow.evidence, "identity", return_value={"tree": TREE})
         self.parents = self.patch(shadow, "merge_parents", side_effect=lambda _: [
             MERGE, self.pr["base"]["sha"], HEAD
@@ -240,7 +240,7 @@ class ShadowTests(unittest.TestCase):
         self.observe("Reject", "invalid_current_target", 1)
 
     def test_policy_drift_and_pr_acknowledgements(self):
-        self.digest.side_effect = lambda commit, _: "new" if commit == MERGE else "old"
+        self.same_policy.return_value = False
         exact = f"CI policy reviewed: {HEAD}"
         for text in ("", f"CI policy reviewed: {BASE}", f"{exact}\n{exact}"):
             with self.subTest(text=text):
@@ -260,6 +260,17 @@ class ShadowTests(unittest.TestCase):
         self.assertEqual(len(lines), 1)
         self.assertIn("Lane 27", lines[0])
         self.proof.assert_called_once_with(self.run, "27", BASE, None, None)
+
+    def test_develop_requires_protection(self):
+        def unprotected(path):
+            record = self.reply(path)
+            if path == "branches/develop":
+                del record["protected"]
+            return record
+
+        self.api.side_effect = unprotected
+        self.observe("Reject", "invalid_current_target", 1)
+        self.proof.assert_not_called()
 
     def test_manual_promotion_observes_both_lanes_with_missing_actual(self):
         self.env["GITHUB_EVENT_NAME"] = "workflow_dispatch"

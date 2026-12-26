@@ -39,8 +39,8 @@ def repository(record, *, owner=False):
 def branch_tip(branch):
     record = api(f"branches/{quote(branch, safe='')}")
     match(record, {"name": branch}, "branch")
-    if branch == "main":
-        match(record, {"protected": True}, "main_protection")
+    if branch in ("main", "develop"):
+        match(record, {"protected": True}, "branch_protection")
     sha = record["commit"]["sha"]
     require(git_id(sha), "branch_sha")
     return sha
@@ -128,6 +128,13 @@ def completion(envelope):
     return run
 
 
+def policy_review(record, head):
+    body = record["body"]
+    require(isinstance(body, str), "policy_review")
+    notes = [line for line in body.splitlines() if line.startswith("CI policy reviewed")]
+    require(notes == [f"CI policy reviewed: {head}"], "policy_review")
+
+
 def pull_target(records, base, head, branch=None):
     require(type(records) is list and len(records) == 1, "pull_count")
     record = records[0]
@@ -152,14 +159,9 @@ def pull_target(records, base, head, branch=None):
     with _without_tokens():
         require(git_id(commit) and base_sha != head
                 and merge_parents(commit) == [commit, base_sha, head], "pull_merge")
-        changed = evidence._tree_digest(base_sha, evidence.POLICY_PATHS) != evidence._tree_digest(
-            commit, evidence.POLICY_PATHS
-        )
+        changed = not evidence.same_policy(base_sha, commit)
     if changed:
-        body = record["body"]
-        require(isinstance(body, str), "policy_review")
-        notes = [line for line in body.splitlines() if line.startswith("CI policy reviewed")]
-        require(notes == [f"CI policy reviewed: {head}"], "policy_review")
+        policy_review(record, head)
     return number, head_ref, commit, base_sha, head, changed
 
 
@@ -183,16 +185,20 @@ def manual_target(envelope, env):
     return pull_target([record], "main", head)
 
 
-def source_match(lane, tree, cutoff, current):
+def source_match(lane, tree, cutoff, current, runs=None):
+    # During staging only the dormant gate searches for develop push proofs in lane 26.
+    staged_gate = runs is not None
     try:
-        runs = workflow_runs("status=success")
+        if runs is None:
+            runs = workflow_runs("status=success")
     except DATA_ERRORS:
         return None
     for run in runs:
         try:
             run_identity(run)
             match(run, SUCCESS, "source_attempt")
-            if (not eligible_event(run, lane) or (current and run["id"] == current["id"])
+            if (not eligible_event(run, "27" if staged_gate else lane)
+                    or (current and run["id"] == current["id"])
                     or timestamp(run["updated_at"]) >= cutoff):
                 continue
             # A push tests its head tree. A PR can test a different merge tree.
