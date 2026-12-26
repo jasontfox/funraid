@@ -39,7 +39,7 @@ def manifest_for(lane, identity):
         "event": "pull_request",
         "run_id": 2,
         "attempt": 1,
-        "job": "test",
+        "job": evidence.JOB_KEYS[lane],
         "scheme": "Funraid",
         "configuration": "Debug",
         "environment": evidence.ENVIRONMENTS[lane].copy(),

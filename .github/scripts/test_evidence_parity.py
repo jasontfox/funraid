@@ -1,8 +1,7 @@
-"""Offline tests for the temporary integrated iOS 26 comparison."""
+"""Offline tests for the integrated simulator workflow."""
 
 import importlib.util
 from pathlib import Path
-import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -12,11 +11,9 @@ from test_evidence_verifier import ATTEMPT, BASE, HEAD, NOW, RUN, Fixture
 
 
 STANDALONE_PATH = ".github/workflows/ios-26-tests.yml"
-INTEGRATED_PATH = ".github/workflows/internal-testflight.yml"
 STANDALONE_JOB = "iOS 26 simulator tests"
 INTEGRATED_JOB = "Integrated iOS 26 simulator tests"
 STANDALONE_ID = 467233936
-INTEGRATED_ID = 456963401
 
 spec = importlib.util.spec_from_file_location(
     "testflight_rerun", Path(__file__).with_name("testflight-rerun.py"),
@@ -31,34 +28,28 @@ class EvidenceParityTests(unittest.TestCase):
         self.addCleanup(directory.cleanup)
         self.directory = Path(directory.name)
 
-    def verify(self, fixture, integrated26):
+    def verify(self, fixture):
         fixture.write()
         with patch.object(verifier, "merge_parents", return_value=[fixture.commit, BASE, HEAD]):
             return verifier.verify(
                 fixture.lane, fixture.commit, fixture.directory, BASE, HEAD,
-                now=NOW, integrated26=integrated26,
+                now=NOW,
             )
 
-    def integrated_fixture(self):
+    def test_accepts_both_integrated_lanes(self):
+        for lane in ("26", "27"):
+            with self.subTest(lane=lane):
+                fixture = Fixture(self.directory, lane)
+                self.assertEqual(self.verify(fixture), (RUN, ATTEMPT))
+
+    def test_rejects_complete_standalone_proof(self):
         fixture = Fixture(self.directory)
-        fixture.run.update(workflow_id=INTEGRATED_ID, path=INTEGRATED_PATH)
-        fixture.job["name"] = INTEGRATED_JOB
-        fixture.manifest.update(workflow=INTEGRATED_PATH, job="test26")
+        fixture.run.update(workflow_id=STANDALONE_ID, path=STANDALONE_PATH)
+        fixture.job["name"] = STANDALONE_JOB
+        fixture.manifest.update(workflow=STANDALONE_PATH, job="test")
         fixture.set_manifest()
-        return fixture
-
-    def test_each_layout_requires_its_own_mode(self):
-        for fixture, integrated26 in [
-            (Fixture(self.directory), False), (self.integrated_fixture(), True),
-        ]:
-            with self.subTest(integrated26=integrated26):
-                self.assertEqual(self.verify(fixture, integrated26), (RUN, ATTEMPT))
-                with self.assertRaises(ValueError):
-                    self.verify(fixture, not integrated26)
-
-    def test_integrated_mode_requires_lane_26(self):
         with self.assertRaises(ValueError):
-            self.verify(Fixture(self.directory, "27"), True)
+            self.verify(fixture)
 
     def test_rejects_crossed_integrated_identities(self):
         for record, field, crossed in [
@@ -74,12 +65,12 @@ class EvidenceParityTests(unittest.TestCase):
             ("manifest", "attempt", ATTEMPT - 1),
         ]:
             with self.subTest(record=record, field=field):
-                fixture = self.integrated_fixture()
+                fixture = Fixture(self.directory)
                 getattr(fixture, record)[field] = crossed
                 if record == "manifest":
                     fixture.set_manifest()
                 with self.assertRaises(ValueError):
-                    self.verify(fixture, True)
+                    self.verify(fixture)
 
     def test_rejects_crossed_artifact_identities(self):
         for kind in ("evidence", "images"):
@@ -87,10 +78,10 @@ class EvidenceParityTests(unittest.TestCase):
                 ("id", 999), ("workflow_run", {"id": RUN + 1}), ("name", "simulator-26-1"),
             ]:
                 with self.subTest(kind=kind, field=field):
-                    fixture = self.integrated_fixture()
+                    fixture = Fixture(self.directory)
                     fixture.artifacts[kind][field] = crossed
                     with self.assertRaises(ValueError):
-                        self.verify(fixture, True)
+                        self.verify(fixture)
 
 
 class RerunHistoryTests(unittest.TestCase):
@@ -158,21 +149,6 @@ class RerunHistoryTests(unittest.TestCase):
             "steps": [{**upload_step, "conclusion": "skipped"}],
         }
         self.check([self.test_job, self.skipped_job, upload])
-
-
-class WorkflowStepsTests(unittest.TestCase):
-    def test_integrated_steps_match_standalone_workflow(self):
-        root = Path(__file__).resolve().parents[2]
-
-        def steps(path, job_key):
-            workflow = (root / path).read_text(encoding="utf-8")
-            job = re.search(rf"^  {job_key}:\n(.*?)(?=^  \S|\Z)", workflow, re.M | re.S)
-            self.assertIsNotNone(job, job_key)
-            _, marker, body = job[1].partition("\n    steps:\n")
-            self.assertTrue(marker)
-            return body.rstrip("\n")
-
-        self.assertEqual(steps(INTEGRATED_PATH, "test26"), steps(STANDALONE_PATH, "test"))
 
 
 if __name__ == "__main__":
