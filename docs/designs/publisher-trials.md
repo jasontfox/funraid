@@ -12,9 +12,9 @@ Prove the [publisher](bootstrap-trunk.md) and require its exact commit status on
 
 ### Before enforcement
 
-Use disposable owner PRs. Start with this design as a docs-only change. Require the candidate gate and protected publisher to agree on the synthetic merge, both skipped simulators and both skipped credential jobs. Confirm the status on the exact head, context `Funraid / protected simulator`, publisher run URL, creator and GitHub Actions app. Associate the publisher run’s check suite with the app ID. Confirm sole owner write access and inspect workflow permissions separately because the app identity is shared.
+Use disposable owner PRs. Start with this design as a docs-only change. Require two docs markers, a green publisher status and a mergeable PR. Require the candidate gate and protected publisher to agree on the synthetic merge, both skipped simulators and both skipped credential jobs. Confirm the status on the exact head, context `Funraid / protected simulator`, publisher run URL, creator and GitHub Actions app. Associate the publisher run’s check suite with the app ID. Confirm sole owner write access and inspect workflow permissions separately because the app identity is shared.
 
-Add a harmless non-doc change alongside prose. Require both lanes fresh and both screenshots. Use a new commit with the same tree to prove reuse. On a separate PR use a harmless policy change. Challenge stale and duplicate acknowledgments and require a failed status. Require fresh proofs with a single current acknowledgment. Recheck failure after success. Cover forged docs markers, stale completions and head changes in deterministic offline tests so timing cannot conceal a false approval.
+Add a harmless non-doc change alongside prose. Require both lanes fresh and both screenshots. Use a separate PR with a different commit but the same tree to prove reuse. Keep the original PR head unchanged so the proof remains attributable. On a separate PR use a harmless policy change. Challenge stale and duplicate acknowledgments and require a failed status. Require fresh proofs with a single current acknowledgment. Recheck failure after success. Cover forged docs markers, stale completions and head changes in deterministic offline tests so timing cannot conceal a false approval.
 
 ### Enforcement
 
