@@ -1,0 +1,1 @@
+Disposable coverage trial for the protected simulator publisher.
