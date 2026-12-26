@@ -12,9 +12,16 @@ Move integration to main. Verify PRs from protected code before publishing a sta
 
 ### Freeze and bootstrap
 
-Freeze ordinary merges and develop deployments. Main e947999 and rollback develop c6b1369 have the same tree. Keep develop protected, inactive and eligible for the existing testflight environment. Enable merge commits only and leave automatic branch deletion off. Preserve independent worktrees. Remove the pilot readback workflow from main. Keep its production parser.
+Freeze ordinary merges and develop deployments. Main e947999 and rollback develop c6b1369 have the same tree. Keep develop protected, inactive and eligible for the existing testflight environment. Enable merge commits only and leave automatic branch deletion off. Preserve independent worktrees. Remove the pilot readback workflow from main. Keep the [production parser](testflight-group-readback.md) used after upload to verify Apple processing, notes and group membership. Only the one-time build 1079 check retires.
 
 Use one owner-authored feature PR directly to main. The previous observer expects a release branch and cannot authorize this bootstrap. Require independent manual review, one exact current-head policy acknowledgment, fresh hosted iOS 26 and 27 results from the same attempt, verified artifacts and screenshots, and skipped upload and confirmation. Recheck the PR, exact ordered parents and tested tree before a merge commit. Check the fetched landed tree before lifting the freeze. Any movement requires regeneration.
+
+### Evidence definitions
+
+- The owner includes exactly one PR body line `CI policy reviewed: <sha>` with the full lowercase 40-character head ID on policy changes.
+- GitHub prepares the candidate at `refs/pull/N/merge`. Fetch that ref without executing it. The candidate checkout, event SHA and verified two-parent merge must match. Compare complete Git trees including file modes for reuse.
+- The [simulator gate](ci-develop-gate.md) checks two lanes. iOS 26 runs targeted and full tests and exports two screenshots. iOS 27 runs the full suite. Each [proof](ci-evidence.md) joins the original hosted job and log with its verified manifest, case inventory, toolchain, policy and artifact digests.
+- The gate emits one `FUNRAID_PROOF` marker per lane in its log. The protected reader runs the verifier from main against the original records. Only an original job with valid unexpired proof on the exact tree can substitute for a new job. A skipped job is never a source.
 
 ### Candidates
 
