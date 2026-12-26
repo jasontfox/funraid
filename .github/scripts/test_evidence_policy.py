@@ -1,5 +1,6 @@
 """Exercise policy comparison with real Git tree and blob objects."""
 
+from contextlib import ExitStack
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,10 +17,12 @@ PROJECT_CONTENTS = (
 
 class PolicyTests(unittest.TestCase):
     def setUp(self):
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
-        self.enterContext(patch.object(evidence, "ROOT", self.root))
+        contexts.enter_context(patch.object(evidence, "ROOT", self.root))
         self.git("init", "-q")
         self.git("config", "user.name", "Offline test")
         self.git("config", "user.email", "offline@example.test")

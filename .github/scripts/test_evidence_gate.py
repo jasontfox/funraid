@@ -1,5 +1,6 @@
 """Exercise the staged coverage gate with offline GitHub and proof fixtures."""
 
+from contextlib import ExitStack
 from copy import deepcopy
 from contextlib import redirect_stdout
 from io import StringIO
@@ -17,6 +18,8 @@ from test_evidence_shadow import BASE, BEFORE, HEAD, MAIN, MERGE, OLD_TREE, TREE
 
 class GateTests(unittest.TestCase):
     def setUp(self):
+        contexts = ExitStack()
+        self.addCleanup(contexts.close)
         owner = {"id": shadow.OWNER_ID, "login": shadow.OWNER}
         repo = {"id": shadow.REPOSITORY_ID, "full_name": shadow.REPOSITORY, "owner": owner}
         self.run = {
@@ -34,7 +37,7 @@ class GateTests(unittest.TestCase):
             "base": {"sha": BASE, "ref": "develop", "repo": repo},
         }
         self.sha = MERGE
-        temporary = self.enterContext(TemporaryDirectory())
+        temporary = contexts.enter_context(TemporaryDirectory())
         self.output = Path(temporary) / "output"
         self.env = {
             "GITHUB_RUN_ID": "10", "GITHUB_RUN_ATTEMPT": "2", "GITHUB_REPOSITORY": shadow.REPOSITORY,
@@ -48,19 +51,19 @@ class GateTests(unittest.TestCase):
         ]
         self.from_source = {"26": 80, "27": 81}
         self.source_tree = TREE
-        self.api = self.enterContext(patch.object(shadow, "api", side_effect=self.reply))
-        self.enterContext(patch.object(shadow, "fetch", side_effect=lambda ref: self.sha
+        self.api = contexts.enter_context(patch.object(shadow, "api", side_effect=self.reply))
+        contexts.enter_context(patch.object(shadow, "fetch", side_effect=lambda ref: self.sha
                                        if ref.startswith("refs/pull/") else ref))
-        self.enterContext(patch.object(shadow, "merge_parents", side_effect=lambda _: [
+        contexts.enter_context(patch.object(shadow, "merge_parents", side_effect=lambda _: [
             self.sha, self.pr["base"]["sha"], self.pr["head"]["sha"]
         ]))
-        self.enterContext(patch.object(gate.evidence, "_git", side_effect=lambda *args:
+        contexts.enter_context(patch.object(gate.evidence, "_git", side_effect=lambda *args:
                                        (self.sha if args[-1] == "HEAD" else TREE).encode()))
-        self.policy = self.enterContext(patch.object(gate.evidence, "same_policy", return_value=True))
-        self.proof = self.enterContext(patch.object(gate, "proof", side_effect=self.result))
-        self.historical = self.enterContext(patch.object(shadow, "proof", side_effect=self.result))
-        self.sleep = self.enterContext(patch.object(gate, "sleep"))
-        self.log = self.enterContext(patch.object(gate, "_download"))
+        self.policy = contexts.enter_context(patch.object(gate.evidence, "same_policy", return_value=True))
+        self.proof = contexts.enter_context(patch.object(gate, "proof", side_effect=self.result))
+        self.historical = contexts.enter_context(patch.object(shadow, "proof", side_effect=self.result))
+        self.sleep = contexts.enter_context(patch.object(gate, "sleep"))
+        self.log = contexts.enter_context(patch.object(gate, "_download"))
 
     def reply(self, path):
         if path == "branches/main":
