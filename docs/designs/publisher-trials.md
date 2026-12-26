@@ -25,7 +25,16 @@ Use the [bootstrap evidence definitions](bootstrap-trunk.md#evidence-definitions
 
 After closing the initial PRs, recheck refs and access. Add a dedicated main-only active ruleset with no bypass, strict required status checks and the observed app ID and context. Leave the existing protections intact. Verify the effective rules, including admin coverage.
 
-Open another disposable PR behind main. Record GitHub’s actual merge state while the status is absent, after success on the behind head, after merging main into the disposable branch and after an intentional policy rejection. Challenge a same-name result from the owner on a clearly labeled disposable head. Require the wrong source to remain blocked. Confirm a current green head is mergeable. Never invoke a merge to test a block.
+Use a new disposable owner PR. Never invoke a merge to test a block.
+
+| Observed condition | Required outcome |
+| --- | --- |
+| Current head with no publisher result | Blocked |
+| Green head behind main | Blocked as behind |
+| After merging main into the PR branch | Blocked until the new head gets a green publisher result, then mergeable |
+| Policy rejection | Blocked |
+| Same-context owner success on that disposable failing head | Still blocked by source requirement |
+| Restored current green head | Mergeable |
 
 ## Alternatives considered
 
