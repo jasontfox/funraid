@@ -182,6 +182,16 @@ class ProofTests(ProofFixture, unittest.TestCase):
         self.assertEqual(result["images"], {})
         self.assertEqual(set(result["cases"]), {"full"})
 
+    def test_dispatch_uses_only_an_explicit_develop_commit_without_pr_parents(self):
+        fixture = self.prepare("26", "workflow_dispatch")
+        self.assertEqual(self.collect(commit=fixture.commit)["commit"], fixture.commit)
+        for inputs in ({}, {"commit": BASE}, {"commit": fixture.commit, "base": BASE, "head": HEAD}):
+            with self.subTest(inputs=inputs), self.assertRaises(ValueError):
+                self.collect(**inputs)
+        fixture.run["head_branch"] = "another-branch"
+        with self.assertRaises(ValueError):
+            self.collect(commit=fixture.commit)
+
     def test_rejects_historical_pr_when_git_objects_or_pr_identity_disagree(self):
         for defect in ("remote tree", "remote parents", "fork", "ambiguous owner PR"):
             with self.subTest(defect=defect):
