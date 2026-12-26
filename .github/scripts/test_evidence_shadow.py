@@ -33,12 +33,13 @@ class ShadowFixture:
         self.old = dict(self.run, id=8, run_attempt=2, head_sha=OLD_HEAD,
                         created_at=BEFORE, updated_at=BEFORE)
         self.pr = {
-            "number": 1, "state": "open", "user": owner, "body": "",
+            "number": 1, "state": "open", "user": owner, "body": "", "created_at": BEFORE,
             "head": {"sha": HEAD, "ref": "feature/topic", "repo": self.repo},
             "base": {"sha": MAIN, "ref": "main", "repo": self.repo},
         }
         self.event = {"action": "completed", "repository": self.repo,
                       "workflow_run": deepcopy(self.run)}
+        self.other_pulls = []
         self.recent = [self.run]
         self.history = [self.old]
         self.tips = {"main": MAIN, "feature/topic": HEAD}
@@ -61,6 +62,8 @@ class ShadowFixture:
             return {"name": branch, "protected": True, "commit": {"sha": self.tips[branch]}}
         if path == "pulls?state=open&head=jasontfox%3Afeature%2Ftopic&per_page=100":
             return [deepcopy(self.pr)]
+        if path == "pulls?state=all&head=jasontfox%3Afeature%2Ftopic&per_page=100":
+            return deepcopy([self.pr, *self.other_pulls])
         if path == "actions/runs/10":
             return deepcopy(self.run)
         if path == "actions/runs/8":

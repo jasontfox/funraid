@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import patch
 
 import publisher
-from test_evidence_shadow import HEAD, MAIN, NEXT_MERGE, OLD_HEAD, ShadowFixture
+from test_evidence_shadow import HEAD, MAIN, NEXT_MERGE, OLD_HEAD, WHEN, ShadowFixture
 
 
 class PublisherTests(ShadowFixture, unittest.TestCase):
@@ -49,7 +49,7 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
 
     def test_publish_success(self):
         self.assertEqual(self.publish(), (0, self.lines))
-        self.gate.assert_called_once_with(self.run)
+        self.gate.assert_called_once_with(self.run, sources=[])
         self.assert_status("success", "Simulator coverage verified")
 
     def test_rejected_evidence_publishes_failure(self):
@@ -96,6 +96,46 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.transport.assert_not_called()
         self.gate.assert_not_called()
 
+    def test_delayed_completion_cannot_attach_to_new_pull_on_same_head(self):
+        self.pr["created_at"] = "2026-12-25T10:01:00Z"
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+        self.gate.assert_not_called()
+
+    def test_unassociated_run_with_overlapping_same_head_pull_is_ambiguous(self):
+        self.other_pulls.append(dict(self.pr, number=2, state="closed", closed_at=WHEN))
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+        self.gate.assert_not_called()
+
+    def test_unassociated_run_can_use_history_with_no_overlapping_pull(self):
+        self.other_pulls.append(dict(self.pr, number=2, state="closed",
+                                     closed_at="2026-12-25T09:59:59Z"))
+        self.assertEqual(self.publish(), (0, self.lines))
+        self.assert_status("success", "Simulator coverage verified")
+
+    def test_unassociated_run_requires_a_complete_history_page(self):
+        self.other_pulls.extend(dict(self.pr, number=number) for number in range(2, 101))
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+        self.gate.assert_not_called()
+
+    def test_explicit_association_does_not_require_history(self):
+        self.run["pull_requests"] = [{"number": 1}]
+        self.other_pulls.append(dict(self.pr, number=2, state="closed", closed_at=WHEN))
+        self.assertEqual(self.publish(), (0, self.lines))
+        self.assert_status("success", "Simulator coverage verified")
+
+    def test_reused_source_supersession_blocks_success(self):
+        def verify(_, *, sources):
+            sources.append(dict(self.old))
+            self.old["run_attempt"] += 1
+            return self.lines
+
+        self.gate.side_effect = verify
+        self.assertEqual(self.publish()[0], 1)
+        self.transport.assert_not_called()
+
     def test_duplicate_acknowledgment_publishes_failure(self):
         self.blobs[self.merge] = self.blob(oid=HEAD)
         self.same_policy.return_value = False
@@ -110,14 +150,14 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.same_policy.return_value = False
         self.pr["body"] = f"CI policy reviewed: {HEAD}"
         self.assertEqual(self.publish(), (0, self.lines))
-        self.gate.assert_called_once_with(self.run)
+        self.gate.assert_called_once_with(self.run, sources=[])
         self.assert_status("success", "Simulator coverage verified")
 
     def test_acknowledgment_drift_with_unchanged_workflow_blocks_success(self):
         self.same_policy.return_value = False
         self.pr["body"] = f"CI policy reviewed: {HEAD}"
 
-        def verify(_):
+        def verify(_, *, sources):
             self.pr["body"] = ""
             return self.lines
 
@@ -128,7 +168,7 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
     def test_base_or_head_movement_blocks_success(self):
         for branch in ("main", "feature/topic"):
             with self.subTest(branch=branch), patch.dict(self.tips):
-                def verify(_):
+                def verify(_, *, sources):
                     self.tips[branch] = OLD_HEAD
                     return self.lines
 
@@ -137,7 +177,7 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.transport.assert_not_called()
 
     def test_merge_movement_blocks_success(self):
-        def verify(_):
+        def verify(_, *, sources):
             self.merge = NEXT_MERGE
             return self.lines
 
@@ -146,7 +186,7 @@ class PublisherTests(ShadowFixture, unittest.TestCase):
         self.transport.assert_not_called()
 
     def test_supersession_during_verification_blocks_publication(self):
-        def verify(_):
+        def verify(_, *, sources):
             self.recent.append(dict(self.run, id=11))
             return self.lines
 
