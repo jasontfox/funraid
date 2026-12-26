@@ -31,7 +31,33 @@ The builder edits only FunraidTests/ArrayManagementClientTests.swift.
 
 In testDeadlineCancelsPartialDashboardBody create one probe and pass it with the partial body. Poll !probe.isStopped using the existing 30 waits of 10 ms. Assert probe.isStopped after the single request check. Keep the 0.2 second deadline and timedOut assertion.
 
-In parallel with editing, the tester prepares disposable iPhone 17e simulators on macbook over direct SSH. Wait for the verified builder push. Then in a disposable checkout of that exact commit, append a temporary XCTest method in the same file. Use a no-op URLProtocolClient and two fixture instances with distinct requests. Start a complete load followed by the partial load. Stop the first and verify the partial probe remains false. Verify the partial probe changes to true after stopping its load and stays true on a repeated stop. Run ArrayManagementClientTests on iOS 26.5 with Xcode 27.3, then discard the harness and run the original class on both iOS 26.5 and 27.2 from the clean commit. Record exit codes and clean up the disposable files and devices.
+In parallel with editing, the tester prepares disposable iPhone 17e simulators on macbook over direct SSH. Wait for the verified builder push. Then in a disposable checkout of that exact commit, append a temporary XCTest method in the same file.
+In that temporary file define a final NSObject conforming to URLProtocolClient with empty callback implementations. Keep one strong reference named sink for the test duration. The test calls the fixture directly, without a session.
+
+```swift
+let probe = ArrayTransportFixture.CancellationProbe()
+ArrayTransportFixture.reset([
+    .init(code: 200, body: Data()),
+    .init(code: 200, body: Data([123]), cancellation: probe)
+])
+func load(_ path: String) -> ArrayTransportFixture {
+    let request = URLRequest(url: URL(string: "https://array.example/" + path)!)
+    return ArrayTransportFixture(request: request, cachedResponse: nil, client: sink)
+}
+let first = load("complete")
+let partial = load("partial")
+first.startLoading()
+partial.startLoading()
+XCTAssertFalse(probe.isStopped)
+first.stopLoading()
+XCTAssertFalse(probe.isStopped)
+partial.stopLoading()
+XCTAssertTrue(probe.isStopped)
+partial.stopLoading()
+XCTAssertTrue(probe.isStopped)
+withExtendedLifetime(sink) {}
+```
+Run ArrayManagementClientTests on iOS 26.5 with Xcode 27.3, then discard the harness and run the original class on both iOS 26.5 and 27.2 from the clean commit. Record exit codes and clean up the disposable files and devices.
 
 Create each device once. Set UDID to "$IOS26" for both 26.5 runs and "$IOS27" for the 27.2 run. Require exit zero and all eight tests passing with the harness, seven on each clean run.
 
