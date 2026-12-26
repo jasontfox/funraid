@@ -41,7 +41,7 @@ Require exact protected main and current tag target in main’s dispatch, proof 
 
 ## Alternatives considered
 
-A candidate-only check could approve changes to its own verifier. Publishing from protected main keeps that decision separate. Immediately requiring the new status could block recovery before its GitHub app identity is known. Require the status only after a disposable PR demonstrates the correct context, URL and GitHub app. Keeping develop costs one inactive branch but preserves a known workflow revision. Rollback requires a reviewed main revert to restore matching policy, a release-state audit and a new rehearsal before owner authorization.
+The bootstrap itself always runs fresh. Keep the existing reuse verifier and add the narrow prose check now so the next step can test both on disposable PRs before enforcement. Deferring these paths would require a second unverified policy transition. A candidate-only check could approve changes to its own verifier. Publishing from protected main keeps that decision separate. Immediately requiring the new status could block recovery before its GitHub app identity is known. Require the status only after a disposable PR demonstrates the correct context, URL and GitHub app. Keeping develop costs one inactive branch but preserves a known workflow revision. Rollback requires a reviewed main revert to restore matching policy, a release-state audit and a new rehearsal before owner authorization.
 
 ## Risks and mitigations
 
