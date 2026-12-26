@@ -17,6 +17,76 @@ fail() {
     exit 1
 }
 
+build_number() {
+    python3 -B - <<'PY'
+import os
+import re
+import sys
+
+run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
+if not re.fullmatch(r"[1-9][0-9]{0,18}", run_number) or int(run_number) + 1000 <= 1033:
+    sys.exit("::error::The intended build must exceed the accepted build floor of 1033.")
+print(int(run_number) + 1000)
+PY
+}
+
+preflight() {
+    local build xcode_version sdk_version
+    build="$(build_number)"
+    xcode_version="$(xcodebuild -version)"
+    grep -Fxq 'Build version 27B52' <<< "$xcode_version" || fail "Expected Xcode build 27B52."
+    sdk_version="$(xcrun --sdk iphoneos --show-sdk-version)"
+    [[ "$sdk_version" == '27.2' ]] || fail "Expected iOS SDK 27.2."
+    printf 'Intended internal TestFlight build %s\n' "$build"
+}
+
+archive_digest() {
+    python3 -B - "$archive" <<'PY'
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+import sys
+
+
+def fail_walk(error):
+    raise error
+
+
+root = Path(sys.argv[1])
+digest = hashlib.sha256()
+try:
+    if not stat.S_ISDIR(root.lstat().st_mode):
+        raise ValueError
+    entries = [
+        (Path(directory) / name).relative_to(root).as_posix()
+        for directory, directories, files in os.walk(root, onerror=fail_walk, followlinks=False)
+        for name in directories + files
+    ]
+    for relative in sorted(entries):
+        path = root / relative
+        mode = path.lstat().st_mode
+        if stat.S_ISDIR(mode):
+            kind, value = "dir", ""
+        elif stat.S_ISREG(mode):
+            contents = hashlib.sha256()
+            with path.open("rb") as stream:
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    contents.update(block)
+            kind, value = "file", contents.hexdigest()
+        elif stat.S_ISLNK(mode):
+            kind, value = "link", os.readlink(path)
+        else:
+            raise ValueError
+        record = json.dumps([relative, mode, kind, value], ensure_ascii=True, separators=(",", ":"))
+        digest.update((record + "\n").encode("ascii"))
+except (OSError, ValueError):
+    sys.exit("::error::Could not verify the archive contents.")
+print(digest.hexdigest())
+PY
+}
+
 show_signing_errors() {
     python3 - "$work_dir" "$1" <<'PY'
 import re
@@ -167,12 +237,14 @@ verify_app() {
     [[ "$(plutil -extract ITSAppUsesNonExemptEncryption raw "$plist")" == false ]] ||
         fail "Unexpected app export compliance declaration."
 
+    local verification
+    verification="$(mktemp -d "$work_dir/verification.XXXXXXXX")"
     run_private verify-signature codesign --verify --deep --strict "$app"
-    run_private extract-certificate codesign -d --extract-certificates="$work_dir/codesign-" "$app"
-    [[ "$(shasum -a 1 "$work_dir/codesign-0" | awk '{print toupper($1)}')" == "$fingerprint" ]] ||
+    run_private extract-certificate codesign -d --extract-certificates="$verification/codesign-" "$app"
+    [[ "$(shasum -a 1 "$verification/codesign-0" | awk '{print toupper($1)}')" == "$fingerprint" ]] ||
         fail "The app was signed with an unexpected certificate."
-    run_private verify-profile security cms -D -i "$app/embedded.mobileprovision" -o "$work_dir/embedded.plist"
-    python3 - "$work_dir" "$profile_uuid" "$fingerprint" "$bundle_id" "$team_id" <<'PY'
+    run_private verify-profile security cms -D -i "$app/embedded.mobileprovision" -o "$verification/embedded.plist"
+    python3 - "$work_dir" "$verification/embedded.plist" "$profile_uuid" "$fingerprint" "$bundle_id" "$team_id" <<'PY'
 import hashlib
 import plistlib
 import sys
@@ -180,9 +252,9 @@ from pathlib import Path
 from uuid import UUID
 from xml.parsers.expat import ExpatError
 
-work, expected_uuid, fingerprint, bundle, team = Path(sys.argv[1]), *sys.argv[2:]
+work, embedded_path, expected_uuid, fingerprint, bundle, team = Path(sys.argv[1]), *sys.argv[2:]
 try:
-    embedded = plistlib.loads((work / "embedded.plist").read_bytes())
+    embedded = plistlib.loads(Path(embedded_path).read_bytes())
 except (OSError, ValueError, TypeError, OverflowError, ExpatError):
     sys.exit("::error::Could not read the embedded provisioning profile plist.")
 
@@ -217,13 +289,27 @@ if embedded_uuid != expected_uuid:
 PY
 }
 
+verify_archive_app() (
+    local products="$archive/Products" applications="$archive/Products/Applications"
+    local app="$applications/Funraid.app"
+    [[ -d "$archive" && ! -L "$archive" &&
+       -d "$products" && ! -L "$products" &&
+       -d "$applications" && ! -L "$applications" ]] ||
+        fail "Expected ordinary archive product directories."
+    shopt -s nullglob dotglob
+    local apps=("$applications"/*.app)
+    [[ "${apps[0]-}" == "$app" && "${#apps[@]}" -eq 1 && -d "$app" && ! -L "$app" ]] ||
+        fail "Expected exactly one Funraid.app archive product."
+    verify_app "$app" "$@"
+)
+
 build_archive() {
     local profile_uuid profile_name fingerprint certificate_name build version
     profile_uuid="$(cat "$work_dir/profile-uuid")"
     profile_name="$(cat "$work_dir/profile-name")"
     fingerprint="$(cat "$work_dir/certificate-sha1")"
     certificate_name="$(cat "$work_dir/certificate-name")"
-    build="$((1000 + GITHUB_RUN_NUMBER))"
+    build="$(build_number)"
     local project=(-project Funraid.xcodeproj -scheme Funraid -configuration Release -destination 'generic/platform=iOS')
 
     xcodebuild "${project[@]}" -showBuildSettings -json > "$work_dir/build-settings.json" \
@@ -237,11 +323,13 @@ with open(sys.argv[1]) as settings:
     print(funraid["buildSettings"]["MARKETING_VERSION"])
 PYTHON
     )"
+    [[ "$version" == "${VERSION:?Missing release version}" ]] ||
+        fail "The archive marketing version must match the tagged version."
     run_private archive xcodebuild "${project[@]}" -archivePath "$archive" \
         -derivedDataPath "$work_dir/DerivedData" archive \
         "CURRENT_PROJECT_VERSION=$build" "DEVELOPMENT_TEAM=$team_id" CODE_SIGN_STYLE=Manual \
         "CODE_SIGN_IDENTITY=$certificate_name" "PROVISIONING_PROFILE_SPECIFIER=$profile_name"
-    verify_app "$archive/Products/Applications/Funraid.app" "$version" "$build" "$profile_uuid" "$fingerprint"
+    verify_archive_app "$version" "$build" "$profile_uuid" "$fingerprint"
 
     python3 - "$work_dir" "$bundle_id" "$team_id" "$profile_name" "$fingerprint" <<'PY'
 import plistlib
@@ -262,10 +350,20 @@ with (work / "upload.plist").open("wb") as options:
     }, options)
 PY
 
+    archive_digest > "$work_dir/archive.sha256"
     echo "Verified Funraid $version ($build) for internal TestFlight."
+    printf 'Verified archive SHA-256 %s\n' "$(cat "$work_dir/archive.sha256")"
 }
 
 upload() {
+    local build digest expected_digest
+    build="$(build_number)"
+    expected_digest="$(cat "$work_dir/archive.sha256")"
+    digest="$(archive_digest)"
+    [[ "$digest" == "$expected_digest" ]] || fail "The signed archive changed after verification."
+    verify_archive_app "${VERSION:?Missing release version}" "$build" \
+        "$(cat "$work_dir/profile-uuid")" "$(cat "$work_dir/certificate-sha1")"
+
     : "${APP_STORE_CONNECT_KEY_BASE64:?Missing App Store Connect API key}"
     : "${APP_STORE_CONNECT_KEY_ID:?Missing App Store Connect key ID}"
     : "${APP_STORE_CONNECT_ISSUER_ID:?Missing App Store Connect issuer ID}"
@@ -295,9 +393,10 @@ cleanup() {
 }
 
 case "${1:-}" in
+    preflight) preflight ;;
     prepare) prepare ;;
     archive) build_archive ;;
     upload) upload ;;
     cleanup) cleanup ;;
-    *) fail "Expected prepare, archive, upload, or cleanup." ;;
+    *) fail "Expected preflight, prepare, archive, upload, or cleanup." ;;
 esac

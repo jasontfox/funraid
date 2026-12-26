@@ -151,8 +151,8 @@ def verify_run(run, lane, commit, base, head, *, current=None):
         match(run, {"head_sha": head}, "unexpected PR head")
         require(merge_parents(commit) == [commit, base, head], "unexpected PR merge parents")
     else:
-        require(run["event"] == "push" or (lane == "27" and run["event"] == "workflow_dispatch"),
-                "unexpected workflow event")
+        require(run["event"] in ("push", "workflow_dispatch"), "unexpected workflow event")
+        require(git_id(commit), "invalid develop SHA")
         require(base is None and head is None, "PR parents supplied for a non-PR event")
         match(run, {"head_branch": "develop", "head_sha": commit}, "unexpected develop SHA")
 

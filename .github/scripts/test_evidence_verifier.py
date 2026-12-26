@@ -157,7 +157,8 @@ class VerifierTests(unittest.TestCase):
         self.fixture = Fixture(self.directory)
 
     def test_complete_records_for_each_lane_and_event(self):
-        for lane, event in [("26", "pull_request"), ("27", "pull_request"),
+        for lane, event in [("26", "pull_request"), ("26", "workflow_dispatch"),
+                            ("27", "pull_request"),
                             ("27", "push"), ("27", "workflow_dispatch")]:
             with self.subTest(lane=lane, event=event):
                 fixture = Fixture(self.directory, lane, event)
