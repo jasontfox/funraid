@@ -17,6 +17,7 @@ WORKFLOWS = {
     "26": ".github/workflows/ios-26-tests.yml",
     "27": ".github/workflows/internal-testflight.yml",
 }
+INTEGRATED26_JOB = "test26"
 EVENTS = {
     "26": ("pull_request",),
     "27": ("pull_request", "push", "workflow_dispatch"),
@@ -196,16 +197,18 @@ def _validate_suite(suite, name, ids):
         raise ValueError("Invalid case result digest")
 
 
-def validate(manifest, lane, commit):
+def validate(manifest, lane, commit, *, integrated26=False):
     """Require a complete manifest for the specified lane and tested commit."""
     if type(lane) is not str or lane not in WORKFLOWS:
         raise ValueError("Unknown simulator lane")
+    if integrated26 and lane != "26":
+        raise ValueError("Integrated comparison requires iOS 26")
     _fields(manifest, MANIFEST_FIELDS, "manifest")
     fixed = {
         "lane": lane,
         "repository": "jasontfox/funraid",
-        "workflow": WORKFLOWS[lane],
-        "job": "test",
+        "workflow": WORKFLOWS["27" if integrated26 else lane],
+        "job": INTEGRATED26_JOB if integrated26 else "test",
         "scheme": "Funraid",
         "configuration": "Debug",
     }

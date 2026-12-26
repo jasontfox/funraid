@@ -11,7 +11,9 @@ import subprocess
 import sys
 import uuid
 
-from evidence import IMAGE_NAMES, SELECTORS, cases_digest, identity, inventory, validate
+from evidence import (
+    IMAGE_NAMES, INTEGRATED26_JOB, SELECTORS, cases_digest, identity, inventory, validate,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -130,7 +132,7 @@ def record(lane, simulator, temp):
             "targeted", expected["targeted"], temp / "ActionButtons.xcresult"
         )
         manifest["images"] = screenshots(temp / "action-button-screenshots")
-    validate(manifest, lane, commit)
+    validate(manifest, lane, commit, integrated26=manifest["job"] == INTEGRATED26_JOB)
     (temp / "evidence.json").write_text(
         json.dumps(manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8"
     )

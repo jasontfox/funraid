@@ -122,9 +122,12 @@ def merge_parents(commit):
     ).split()
 
 
-def verify_run(run, lane, commit, base, head):
+def verify_run(run, lane, commit, base, head, *, integrated26=False):
+    require(not integrated26 or lane == "26", "integrated comparison requires iOS 26")
+    workflow_lane = "27" if integrated26 else lane
     match(run, {
-        **SUCCESS, "workflow_id": WORKFLOW_IDS[lane], "path": evidence.WORKFLOWS[lane],
+        **SUCCESS, "workflow_id": WORKFLOW_IDS[workflow_lane],
+        "path": evidence.WORKFLOWS[workflow_lane],
     }, "unexpected workflow run")
     require(positive(run["id"]) and positive(run["run_attempt"]), "invalid run identity")
     match(run["repository"], {"id": REPOSITORY_ID}, "unexpected repository")
@@ -148,8 +151,10 @@ def step_names(lane):
     return (CHECKOUT, CHECK_FIXTURES, *LANE_STEPS[lane], "Record simulator evidence", UPLOAD_EVIDENCE)
 
 
-def verify_job(jobs, run, lane, now):
-    matches = [job for job in jobs if job.get("name") == JOB_NAMES[lane]]
+def verify_job(jobs, run, lane, now, *, integrated26=False):
+    require(not integrated26 or lane == "26", "integrated comparison requires iOS 26")
+    job_name = "Integrated iOS 26 simulator tests" if integrated26 else JOB_NAMES[lane]
+    matches = [job for job in jobs if job.get("name") == job_name]
     require(len(matches) == 1, "missing or ambiguous simulator job")
     job = matches[0]
     match(job, {
@@ -278,13 +283,15 @@ def read_archive(path, names, limit, artifact, digest):
         return result
 
 
-def verify(lane, commit, directory, base=None, head=None, now=None):
+def verify(lane, commit, directory, base=None, head=None, now=None, *, integrated26=False):
     require(lane in WORKFLOW_IDS and git_id(commit), "invalid lane or commit")
     if now is None:
         now = datetime.now(timezone.utc)
     run = decode(read_limited(directory / "run.json", 8 * MIB))
-    verify_run(run, lane, commit, base, head)
-    start, end, steps = verify_job(records(directory, "jobs"), run, lane, now)
+    verify_run(run, lane, commit, base, head, integrated26=integrated26)
+    start, end, steps = verify_job(
+        records(directory, "jobs"), run, lane, now, integrated26=integrated26,
+    )
     lines = log_lines(read_limited(directory / "job.log", 64 * MIB))
     verify_checkout(lines, steps[CHECKOUT], commit)
     artifacts = records(directory, "artifacts")
@@ -298,7 +305,7 @@ def verify(lane, commit, directory, base=None, head=None, now=None):
     match(manifest, {
         "workflow": run["path"], "event": run["event"], "run_id": run["id"], "attempt": attempt,
     }, "manifest does not match the run")
-    evidence.validate(manifest, lane, commit)
+    evidence.validate(manifest, lane, commit, integrated26=integrated26)
     if lane == "26":
         name = f"ios-26-action-buttons-{attempt}"
         artifact, digest = verify_artifact(artifacts, name, run, (start, end), now, 7)
@@ -319,9 +326,14 @@ def main():
     parser.add_argument("directory", type=Path)
     parser.add_argument("--base")
     parser.add_argument("--head")
+    parser.add_argument("--integrated26", action="store_true",
+                        help="verify the iOS 26 comparison job in Internal TestFlight")
     args = parser.parse_args()
     try:
-        run, attempt = verify(args.lane, args.commit, args.directory, args.base, args.head)
+        run, attempt = verify(
+            args.lane, args.commit, args.directory, args.base, args.head,
+            integrated26=args.integrated26,
+        )
     except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, RecursionError, OSError,
             subprocess.SubprocessError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
         print("Simulator evidence is unverified. Check the records, archives and local Git objects.",
