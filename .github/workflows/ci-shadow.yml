@@ -1,28 +1,28 @@
-name: CI shadow observation
+name: Protected simulator publisher
 
 on:
   workflow_run:
     workflows: [Internal TestFlight]
     types: [completed]
-  workflow_dispatch:
-    inputs:
-      pr:
-        description: Release pull request number
-        required: true
-        type: string
-      head:
-        description: Full release pull request head SHA
-        required: true
-        type: string
 
-permissions:
-  actions: read
-  contents: read
-  pull-requests: read
+permissions: {}
 
 jobs:
-  observe:
-    if: github.repository == 'jasontfox/funraid' && github.ref == 'refs/heads/main' && github.ref_protected
+  publish:
+    if: >-
+      github.repository == 'jasontfox/funraid' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == 'jasontfox/funraid'
+    concurrency:
+      group: funraid-protected-simulator-${{ github.event.workflow_run.head_sha }}
+      cancel-in-progress: false
+      queue: max
+    permissions:
+      statuses: write
+      contents: read
+      actions: read
+      pull-requests: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -30,9 +30,7 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - name: Check evidence fixtures
-        run: python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py'
-      - name: Observe simulator decisions
+      - name: Publish protected simulator status
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -B .github/scripts/ci_shadow.py
+        run: python3 -B .github/scripts/publisher.py
