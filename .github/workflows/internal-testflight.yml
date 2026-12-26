@@ -2,7 +2,7 @@ name: Internal TestFlight
 
 on:
   pull_request:
-    branches: [develop]
+    branches: [develop, main]
   push:
     branches: [develop]
   workflow_dispatch:
@@ -29,8 +29,39 @@ concurrency:
   queue: max
 
 jobs:
+  select:
+    name: Select simulator coverage
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      lane26: ${{ steps.select.outputs.lane26 }}
+      lane27: ${{ steps.select.outputs.lane27 }}
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Check evidence fixtures
+        run: python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py'
+      - name: Select simulator coverage
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/ci_gate.py select
+
   test:
     name: iOS simulator tests
+    needs: select
+    if: >-
+      ${{ !cancelled() &&
+          ((needs.select.result == 'success' && needs.select.outputs.lane27 == 'fresh') ||
+           (github.event_name == 'workflow_dispatch' && needs.select.result == 'skipped')) }}
     runs-on: xcode-27
     timeout-minutes: 45 # Allow time to download and install a missing simulator runtime.
     steps:
@@ -76,7 +107,8 @@ jobs:
 
   test26:
     name: Integrated iOS 26 simulator tests
-    if: github.event_name == 'pull_request'
+    needs: select
+    if: ${{ !cancelled() && needs.select.result == 'success' && needs.select.outputs.lane26 == 'fresh' }}
     runs-on: macos-26
     timeout-minutes: 45
     env:
@@ -204,6 +236,29 @@ jobs:
           path: ${{ runner.temp }}/evidence.json
           if-no-files-found: error
           retention-days: 30
+
+  gate:
+    name: Verify simulator coverage
+    needs: [select, test, test26]
+    if: ${{ always() && (github.event_name == 'pull_request' || github.event_name == 'push') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Verify simulator coverage
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANE26: ${{ needs.select.outputs.lane26 }}
+          LANE27: ${{ needs.select.outputs.lane27 }}
+        run: python3 .github/scripts/ci_gate.py gate
 
   upload:
     name: Upload internal TestFlight build

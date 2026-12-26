@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import unquote
 
+import ci_gate
 import ci_shadow as shadow
 
 MAIN, BASE, HEAD, MERGE, TREE, OLD_HEAD, OLD_TREE = (ch * 40 for ch in "abcdef0")
@@ -39,14 +40,9 @@ class ShadowTests(unittest.TestCase):
             "base": {"sha": BASE, "ref": "develop", "repo": self.repo},
         }
         self.event = {"repository": self.repo, "workflow_run": deepcopy(self.run)}
-        self.results = {
-            lane: {"job_id": job, "commit": MERGE, "tree": TREE,
-                   "cases": {"full": [[f"case-{lane}", "passed"]]}, "images": {"a": lane}}
-            for lane, job in (("26", 100), ("27", 101))
-        }
         self.old_results = {
-            lane: dict(result, job_id=result["job_id"] - 20, commit=OLD_HEAD)
-            for lane, result in self.results.items()
+            lane: {"job_id": job, "commit": OLD_HEAD, "tree": TREE}
+            for lane, job in (("26", 80), ("27", 81))
         }
         self.recent = [self.run]
         self.history = [self.old]
@@ -62,6 +58,8 @@ class ShadowTests(unittest.TestCase):
         ) else ref)
         self.api = self.patch(shadow, "api", side_effect=self.reply)
         self.proof = self.patch(shadow, "proof", side_effect=self.verify)
+        self.gate_lines = ["- Verified coverage for lane 26", "- Verified coverage for lane 27"]
+        self.gate = self.patch(ci_gate, "observe", return_value=self.gate_lines)
 
     def patch(self, target, name, **kwargs):
         patcher = patch.object(target, name, **kwargs)
@@ -92,13 +90,15 @@ class ShadowTests(unittest.TestCase):
         raise AssertionError(path)
 
     def verify(self, run, lane, commit=None, base=None, head=None):
-        if run["id"] == 8:
-            return self.old_results[lane]
-        if run["event"] == "push":
-            self.assertEqual((commit, base, head), (BASE, None, None))
-        else:
-            self.assertEqual((commit, base, head), (MERGE, BASE, HEAD))
-        return self.results[lane]
+        self.assertEqual(run["id"], 8)
+        self.assertEqual((commit, base, head), (None, None, None))
+        return self.old_results[lane]
+
+    def manual(self):
+        self.env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
+        self.event["inputs"] = {"pr": "1", "head": HEAD}
+        self.pr["head"]["ref"] = "release/topic"
+        self.pr["base"].update(sha=MAIN, ref="main")
 
     def observe(self, prediction, reason, status=0):
         exit_status, lines = shadow.observe(self.event, self.env, START)
@@ -106,95 +106,95 @@ class ShadowTests(unittest.TestCase):
         self.assertTrue(any(f"| {prediction} |" in line and reason in line for line in lines), lines)
         return lines
 
-    def test_identical_tree_at_different_commit_includes_verified_rerun(self):
-        lines = self.observe("Reuse", "verified_match")
+    def test_manual_identical_tree_at_different_commit_includes_verified_rerun(self):
+        self.manual()
+        lines = self.observe("Reuse", "current_result_and_images_unavailable")
         self.assertIn("/runs/8/attempts/2", lines[0])
-        self.assertIn("/runs/10/job/100", lines[0])
-        self.assertIn("/runs/10/job/101", lines[1])
         self.assertIn("/runs/8/job/80", lines[0])
         self.assertIn("/runs/8/job/81", lines[1])
-        self.assertTrue(all("verified_match" in line for line in lines))
+        self.assertTrue(all("current unavailable" in line for line in lines))
         self.assertEqual([(call.args[0]["id"], call.args[1]) for call in self.proof.call_args_list],
-                         [(10, "26"), (10, "27"), (8, "26"), (8, "27")])
+                         [(8, "26"), (8, "27")])
         self.identity.assert_called_once_with(MERGE)
-        self.assertEqual(self.branch_reads, {"main": 2, "develop": 2, "feature/topic": 2})
+        self.gate.assert_not_called()
 
-    def test_changed_tree(self):
+    def test_manual_changed_tree(self):
+        self.manual()
         for result in self.old_results.values():
             result["tree"] = OLD_TREE
         self.observe("Fresh", "no_verified_source")
 
-    def test_no_source(self):
+    def test_manual_no_source(self):
+        self.manual()
         self.history.clear()
         self.observe("Fresh", "no_verified_source")
 
-    def test_self_and_newer_sources_are_excluded(self):
-        self.history[:] = [self.run, dict(self.old, updated_at=WHEN)]
+    def test_manual_excludes_sources_at_the_cutoff(self):
+        self.manual()
+        at_cutoff = START.isoformat().replace("+00:00", "Z")
+        self.history[:] = [dict(self.old, updated_at=at_cutoff)]
         self.observe("Fresh", "no_verified_source")
-        self.assertEqual(self.proof.call_count, 2)
+        self.proof.assert_not_called()
 
-    def test_oversize_source_search_loses_only_optimization(self):
+    def test_manual_oversize_source_search_loses_only_optimization(self):
+        self.manual()
         self.history[:] = [self.old] * 21
         self.observe("Fresh", "no_verified_source")
-        self.assertEqual(self.proof.call_count, 2)
+        self.proof.assert_not_called()
 
-    def test_unusable_source_loses_only_optimization(self):
-        def expired(run, *args):
-            if run["id"] == 8:
-                raise ValueError("private source detail")
-            return self.verify(run, *args)
-
-        self.proof.side_effect = expired
+    def test_manual_unusable_source_loses_only_optimization(self):
+        self.manual()
+        self.proof.side_effect = ValueError("private source detail")
         lines = self.observe("Fresh", "no_verified_source")
         self.assertNotIn("private source detail", str(lines))
 
-    def test_source_changed_after_verification(self):
+    def test_manual_source_changed_after_verification(self):
+        self.manual()
+
         def changed(run, *args):
-            if run["id"] == 8:
-                self.old = dict(self.old, run_attempt=3)
+            self.old = dict(self.old, run_attempt=3)
             return self.verify(run, *args)
 
         self.proof.side_effect = changed
         self.observe("Fresh", "no_verified_source")
 
-    def test_case_and_image_digest_mismatches(self):
-        for field in ("cases", "images"):
-            with self.subTest(field=field):
-                self.old_results["26"] = dict(self.results["26"], job_id=80, commit=OLD_HEAD)
-                self.old_results["26"][field] = {}
-                lines = self.observe("Reject", "result_mismatch", 1)
-                self.assertIn("Lane 26", lines[0])
-                self.assertIn("result_mismatch", lines[0])
-                self.assertIn("Lane 27", lines[1])
-                self.assertIn("verified_match", lines[1])
+    def test_completed_pr_and_push_route_refreshed_run_to_gate(self):
+        for event in ("pull_request", "push"):
+            with self.subTest(event=event):
+                self.run["event"] = event
+                if event == "push":
+                    self.run.update(head_sha=BASE, head_branch="develop")
+                    self.event["workflow_run"]["head_sha"] = BASE
+                self.branch_reads.clear()
+                self.gate.reset_mock()
 
-    def test_current_proof_missing_or_carried(self):
-        def missing(run, lane, *args):
-            if lane == "27":
-                raise ValueError("private proof detail")
-            return self.verify(run, lane, *args)
+                def observe_gate(run):
+                    self.assertIs(run, self.run)
+                    self.assertEqual(self.branch_reads, {"main": 1})
+                    return self.gate_lines
 
-        self.proof.side_effect = missing
-        lines = self.observe("Reject", "invalid_current_proof", 1)
-        self.assertIn("Lane 27", lines[0])
+                self.gate.side_effect = observe_gate
+                result = shadow.observe(self.event, self.env, START)
+                self.assertEqual(result, (0, self.gate_lines))
+                self.assertEqual(self.branch_reads, {"main": 2})
+                self.gate.assert_called_once_with(self.run)
+                self.proof.assert_not_called()
+
+    def test_gate_rejection_uses_fixed_summary(self):
+        self.gate.side_effect = ValueError("private proof detail")
+        lines = self.observe("Reject", "gate_observation_rejected", 1)
         self.assertNotIn("private proof detail", str(lines))
-        self.assertEqual(self.proof.call_count, 2)
-        self.assertFalse(any("status=success" in call.args[0] for call in self.api.call_args_list))
-
-    def test_current_jobs_must_be_distinct(self):
-        self.results["27"]["job_id"] = self.results["26"]["job_id"]
-        self.observe("Reject", "invalid_current_proof", 1)
 
     def test_cancelled_current(self):
         self.run["conclusion"] = "cancelled"
         lines = self.observe("Reject", "unsuccessful_current_run", 1)
         self.assertIn("actual cancelled", lines[0])
-        self.proof.assert_not_called()
+        self.gate.assert_not_called()
 
     def test_current_fork(self):
         self.run["head_repository"] = dict(self.repo, id=2)
         self.observe("Reject", "invalid_event", 1)
-        self.proof.assert_not_called()
+        self.gate.assert_not_called()
 
     def test_wrong_workflow(self):
         self.event["workflow_run"]["workflow_id"] = 467233936
@@ -206,6 +206,7 @@ class ShadowTests(unittest.TestCase):
     def test_stale_attempt(self):
         self.run["run_attempt"] += 1
         self.observe("Reject", "invalid_event", 1)
+        self.gate.assert_not_called()
 
     def test_superseded_and_unrelated(self):
         self.recent.append(dict(self.run, id=11))
@@ -214,32 +215,25 @@ class ShadowTests(unittest.TestCase):
         self.run.update(event="workflow_dispatch", actor={"login": "unrelated"})
         status, lines = shadow.observe(self.event, self.env, START)
         self.assertEqual((status, lines), (0, ["- Ignored | unrelated_completion"]))
-        self.proof.assert_not_called()
+        self.gate.assert_not_called()
 
-    def test_base_moves_at_final_read(self):
+    def test_main_moves_at_final_read(self):
         def moved(path):
             record = self.reply(path)
-            if path == "branches/develop" and self.branch_reads["develop"] == 2:
+            if path == "branches/main" and self.branch_reads["main"] == 2:
                 record["commit"]["sha"] = OLD_HEAD
             return record
 
         self.api.side_effect = moved
         self.observe("Reject", "invalid_final_identity", 1)
 
-    def test_final_attempt_recheck(self):
-        def moved(run, *args):
-            if run["id"] == 8:
-                self.run = dict(self.run, run_attempt=2)
-            return self.verify(run, *args)
-
-        self.proof.side_effect = moved
-        self.observe("Reject", "invalid_final_identity", 1)
-
-    def test_missing_merge(self):
+    def test_manual_missing_merge(self):
+        self.manual()
         self.fetch.side_effect = ValueError("missing")
         self.observe("Reject", "invalid_current_target", 1)
 
-    def test_policy_drift_and_pr_acknowledgements(self):
+    def test_manual_policy_drift_and_pr_acknowledgements(self):
+        self.manual()
         self.same_policy.return_value = False
         exact = f"CI policy reviewed: {HEAD}"
         for text in ("", f"CI policy reviewed: {BASE}", f"{exact}\n{exact}"):
@@ -251,16 +245,6 @@ class ShadowTests(unittest.TestCase):
         self.identity.side_effect = ValueError("unexpected trusted policy")
         self.observe("Reject", "invalid_current_policy", 1)
 
-    def test_develop_push(self):
-        self.run.update(event="push", head_sha=BASE, head_branch="develop")
-        self.event["workflow_run"] = deepcopy(self.run)
-        self.results["27"]["commit"] = BASE
-        self.history.clear()
-        lines = self.observe("Fresh", "no_verified_source")
-        self.assertEqual(len(lines), 1)
-        self.assertIn("Lane 27", lines[0])
-        self.proof.assert_called_once_with(self.run, "27", BASE, None, None)
-
     def test_develop_requires_protection(self):
         def unprotected(path):
             record = self.reply(path)
@@ -269,14 +253,11 @@ class ShadowTests(unittest.TestCase):
             return record
 
         self.api.side_effect = unprotected
-        self.observe("Reject", "invalid_current_target", 1)
-        self.proof.assert_not_called()
+        with self.assertRaisesRegex(ValueError, "branch_protection"):
+            shadow.branch_tip("develop")
 
     def test_manual_promotion_observes_both_lanes_with_missing_actual(self):
-        self.env["GITHUB_EVENT_NAME"] = "workflow_dispatch"
-        self.event["inputs"] = {"pr": "1", "head": HEAD}
-        self.pr["head"]["ref"] = "release/topic"
-        self.pr["base"].update(sha=MAIN, ref="main")
+        self.manual()
         lines = self.observe("Reuse", "current_result_and_images_unavailable")
         self.assertEqual(len(lines), 2)
         self.assertIn("Lane 26", lines[0])
