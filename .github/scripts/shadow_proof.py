@@ -152,8 +152,11 @@ def _proof(run, lane, commit, base, head, directory, *, current=None):
         match(run[field], {"login": "jasontfox"}, "unexpected workflow actor")
     require(verifier.git_id(run["head_sha"]), "invalid run head")
     is_pr = run["event"] == "pull_request"
-    require(is_pr or (run["event"] == "push" and run["head_branch"] == "develop"),
-            "unexpected run event")
+    if run["event"] == "workflow_dispatch":
+        verifier.verify_run(run, lane, commit, base, head, current=current)
+    else:
+        require(is_pr or (run["event"] == "push" and run["head_branch"] == "develop"),
+                "unexpected run event")
 
     _save_json(directory / "run.json", run)
     jobs = _records(directory, f"{endpoint}/attempts/{attempt}/jobs?per_page=100", "jobs")

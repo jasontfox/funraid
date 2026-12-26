@@ -24,7 +24,7 @@ WORKFLOWS = {
 }
 JOB_KEYS = {"26": "test26", "27": "test"}
 EVENTS = {
-    "26": ("pull_request", "push"),
+    "26": ("pull_request", "push", "workflow_dispatch"),
     "27": ("pull_request", "push", "workflow_dispatch"),
 }
 ENVIRONMENT_FIELDS = (
