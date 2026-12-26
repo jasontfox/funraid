@@ -2,11 +2,11 @@
 
 ## Problem statement
 
-[The pilot](https://github.com/jasontfox/funraid/pull/125) proved that promotion and reconciliation can reuse the same tests. Each still requires another merge. A PR currently evaluates its own policy, and the protected observer cannot issue a required result.
+The [promotion](https://github.com/jasontfox/funraid/pull/124) and [reconciliation](https://github.com/jasontfox/funraid/pull/125) reused existing tests. Promotion to main and reconciliation back to develop still required two extra merges. A PR currently evaluates its own policy, and the protected observer cannot issue a required result.
 
 ## Goals and non-goals
 
-Move integration to main. Verify PRs from protected code before publishing a status on the exact head. Keep the existing delivery workflow identity and manual input contract. Reserve 0.25.2 for review without tagging or shipping. Defer required checks, environment transfer and live release. Do not change app behavior.
+Integration moves to main. Protected code verifies each PR before publishing a status on its exact head. The delivery workflow retains its identity and manual inputs. The bootstrap PR proposes marketing version 0.25.2 and notes for owner review without changing app behavior. Required checks, environment transfer, tagging and live release are later decisions.
 
 ## Proposed architecture
 
@@ -25,7 +25,7 @@ Use one owner-authored feature PR directly to main. The previous observer expect
 
 ### Candidates
 
-Use Internal TestFlight for PRs to main and manual dispatch. Drop automatic push runs. For every PR resolve one open owner-authored same-repository PR, its live branch and synthetic merge with current main first and head second. Require checkout equality. Policy changes require one exact owner acknowledgment and both lanes fresh. Preserve bounded original-proof reuse for identical trees. Only a nonempty diff of ordinary Markdown files in explicitly allowed prose paths may skip both lanes with a distinct docs marker. Never exempt dispatch, release inputs, instructions or mixed changes.
+Use Internal TestFlight for PRs to main and manual dispatch. Drop automatic push runs. For every PR resolve one open owner-authored same-repository PR, its live branch and synthetic merge with current main first and head second. Require checkout equality. Policy changes require one exact owner acknowledgment and both lanes fresh. Search at most 20 prior successful runs for original proofs on identical trees. A nonempty diff confined to mode 100644 README.md, CONTRIBUTING.md or prose Markdown under docs/designs may skip both lanes with a distinct docs marker. Never exempt dispatch, release inputs, instructions or mixed changes.
 
 ### Protected publisher
 
@@ -41,8 +41,19 @@ Require exact protected main and current tag target in main’s dispatch, proof 
 
 ## Alternatives considered
 
-A candidate-only check could approve changes to its own verifier. Publishing from protected main keeps that decision separate. Immediately requiring the new status could block recovery before its GitHub app identity is known. Retaining the old develop tip preserves rollback without dual signing access.
+A candidate-only check could approve changes to its own verifier. Publishing from protected main keeps that decision separate. Immediately requiring the new status could block recovery before its GitHub app identity is known. Require the status only after a disposable PR demonstrates the correct context, URL and GitHub app. Keeping develop costs one inactive branch but preserves a known workflow revision. Rollback requires a reviewed main revert to restore matching policy, a release-state audit and a new rehearsal before owner authorization.
 
 ## Risks and mitigations
 
-Challenge moved bases, stale heads, reversed parents, forged markers, stale acknowledgment, superseded runs and wrong dispatch refs offline. Do not send a live challenge to the old deployable branch. If bootstrap verification fails, freeze main, revert through a protected PR and check release state before any separately authorized develop deployment.
+Use offline fixtures for each failure below. Do not send a live challenge to the old deployable branch.
+
+| Risk | Check and response |
+| --- | --- |
+| Stale or unrelated event | Match canonical owner, workflow, repository, same-repository source, latest attempt and unique open main PR before writing. Ignore superseded events. |
+| Concurrent movement | Serialize per head and re-read the tip, ordered merge parents and attempt immediately before posting. These reads and the status write are not atomic. Recheck identity and latest publisher before merging. Regenerate on drift. |
+| Forged marker or outdated acknowledgment | Recompute the diff and proof requirements from protected code. Require the owner’s exact line for this head. Reject invalid coverage. |
+| Missing identity or failed status write | Block merging. Inspect publisher logs and regenerate a current run after repair. Never trust a previous success alone. |
+| Capacity or API limits | Keep the 20-run bound. Fall back to fresh jobs on a search miss. Fail closed if required data is incomplete. |
+| Wrong dispatch ref | Reject in the workflow conditions and again during dispatch validation before credentials. |
+
+If bootstrap verification fails, freeze main, revert through a protected PR and check release state before any separately authorized develop deployment.
