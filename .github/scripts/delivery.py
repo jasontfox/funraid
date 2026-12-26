@@ -20,12 +20,12 @@ import verify_evidence as verifier
 from verify_evidence import JOB_NAMES, MIB, SUCCESS, match, require, timestamp
 
 DISPATCH = "workflow_dispatch"
-REF = "refs/heads/develop"
+REF = "refs/heads/main"
 UPLOAD_STEP = "Upload rehearsal evidence"
 UPLOAD_ACTION = "Run actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
 ENVIRONMENT_JOBS = ("Upload internal TestFlight build", "Confirm internal TestFlight build")
 BUILD_OFFSET = 1000
-BUILD_FLOOR = 1033
+BUILD_FLOOR = 1079
 VERSION = re.compile(r"(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*)){2}")
 INPUT_KEYS = ("commit", "version", "source_run", "dry_run", "dry_run_id")
 
@@ -48,7 +48,7 @@ def inputs(env):
 
 def dispatch_run(run, commit):
     shadow.run_identity(run)
-    match(run, {"event": DISPATCH, "head_branch": "develop", "head_sha": commit},
+    match(run, {"event": DISPATCH, "head_branch": "main", "head_sha": commit},
           "dispatch_run")
 
 
@@ -80,8 +80,7 @@ def target(run, supplied, env):
     }, "dispatch_ref")
     gate.checkout(env, commit)
     main = shadow.branch_tip("main")
-    require(shadow.branch_tip("develop") == commit, "develop_tip")
-    require(acquisition.fetch(main) == main, "main_fetch")
+    require(main == commit, "main_tip")
 
     tag = "v" + version
     ref = acquisition.api(f"git/ref/tags/{tag}")
@@ -99,7 +98,6 @@ def target(run, supplied, env):
                 and evidence._git("cat-file", "-t", tag_object) == b"tag\n"
                 and evidence._object_id(evidence._git("rev-parse", "--verify", local + "^{}")) == commit,
                 "local_tag")
-        require(evidence.same_policy(main, commit), "main_policy")
         project = regular_blob(commit, evidence.PROJECT.decode("ascii"), MIB)
         assignment = re.compile(rb"^[ \t]*MARKETING_VERSION[ \t]*=[ \t]*([^; \t]+)[ \t]*;[ \t]*\r?$",
                                 re.MULTILINE)
@@ -298,6 +296,10 @@ def execute(operation, env):
     resolved = target(run, supplied, env)
     _, identity = resolved
     is_dry = supplied["dry_run"] == "true"
+    if operation == "confirm":
+        require(not is_dry, "confirmation_mode")
+        current_again(run, resolved, supplied, env)
+        return ["- Verified delivery target for TestFlight confirmation"]
     if operation == "guard":
         require(not is_dry and env["UPLOAD_ENABLED"] == "true", "upload_disabled")
         number = env["GITHUB_RUN_NUMBER"]
@@ -348,7 +350,7 @@ def execute(operation, env):
 def main():
     env = dict(os.environ)
     status, lines = 1, ["- Reject | invalid_delivery_command"]
-    if len(sys.argv) == 2 and sys.argv[1] in ("select", "gate", "guard"):
+    if len(sys.argv) == 2 and sys.argv[1] in ("select", "gate", "guard", "confirm"):
         operation = sys.argv[1]
         try:
             lines = execute(operation, env)
