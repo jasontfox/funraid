@@ -30,11 +30,10 @@ def link(kind, identifier):
     return {"data": {"type": kind, "id": identifier}}
 
 
-def build(identifier=BUILD_ID, app=APP_ID, group=GROUP_ID, state="VALID"):
+def build(identifier=BUILD_ID, app=APP_ID, state="VALID"):
     return resource("builds", identifier, {
         "app": link("apps", app),
         "preReleaseVersion": link("preReleaseVersions", PRE_ID),
-        "betaGroups": {"data": [{"type": "betaGroups", "id": group}]},
     }, version="1009", uploadedDate="2026-12-25T00:00:00Z", expired=False,
                     buildAudienceType="INTERNAL_ONLY", processingState=state)
 
@@ -43,8 +42,12 @@ def localization(text=RELEASE_NOTES, locale="en-US", identifier=LOCALIZATION_ID)
     return resource("betaBuildLocalizations", identifier, locale=locale, whatsNew=text)
 
 
-def group(identifier=GROUP_ID):
-    return resource("betaGroups", identifier, isInternalGroup=True, hasAccessToAllBuilds=True)
+def group(identifier=GROUP_ID, **attrs):
+    return resource("betaGroups", identifier, **{"isInternalGroup": True, **attrs})
+
+
+def member(identifier=BUILD_ID):
+    return link("builds", identifier)["data"]
 
 
 class Clock:
@@ -87,13 +90,12 @@ class VerificationTests(unittest.TestCase):
         self.pre = Fixture(self.path + "/preReleaseVersion",
                            resource("preReleaseVersions", PRE_ID, platform="IOS", version="0.25.1"))
         self.localizations = Fixture(self.path + "/betaBuildLocalizations", [localization()])
-        self.detail = Fixture(self.path + "/buildBetaDetail", self.detail_data("IN_BETA_TESTING"),
-                              query={"include": "build"})
-        self.groups = Fixture("/apps/funraid/betaGroups", [group()], query={"limit": "200"})
-        self.membership = Fixture("/builds", [build()], query={
-            "filter[app]": APP_ID, "filter[id]": BUILD_ID, "filter[betaGroups]": GROUP_ID,
-            "include": "app,preReleaseVersion,betaGroups", "limit[betaGroups]": "50",
+        self.detail = Fixture(self.path + "/buildBetaDetail", self.detail_data("IN_BETA_TESTING"))
+        self.groups = Fixture("/apps/funraid/betaGroups", [group(hasAccessToAllBuilds=True)], query={
+            "limit": "200", "fields[betaGroups]": "isInternalGroup,hasAccessToAllBuilds",
         })
+        self.membership = Fixture("/betaGroups/internal%2Fgroup/relationships/builds", [member()],
+                                  query={"limit": "200"})
         self.fixtures = [
             Fixture("/apps", [resource("apps", APP_ID, bundleId=notes.BUNDLE_ID)],
                     query={"filter[bundleId]": notes.BUNDLE_ID}),
@@ -120,8 +122,8 @@ class VerificationTests(unittest.TestCase):
         return resource("buildBetaDetails", "detail", {"build": link("builds", build_id)},
                         internalBuildState=state)
 
-    def verify(self):
-        notes.verify(self.api, self.budget, "0.25.1", "1009", RELEASE_NOTES, self.report)
+    def verify(self, **kwargs):
+        notes.verify(self.api, self.budget, "0.25.1", "1009", RELEASE_NOTES, self.report, **kwargs)
         self.assertEqual(self.fixtures, [])
 
     def test_identical_notes_and_exact_internal_build(self):
@@ -167,7 +169,7 @@ class VerificationTests(unittest.TestCase):
         absent = Fixture("/builds", [], query=self.search.query)
         processing = Fixture("/builds", [build(state="PROCESSING")], query=self.search.query)
         pending = Fixture(self.detail.url, self.detail_data("PROCESSING"), query=self.detail.query)
-        no_membership = Fixture("/builds", [], query=self.membership.query)
+        no_membership = Fixture(self.membership.url, [member("wrong")], query=self.membership.query)
         self.fixtures[1:1] = [absent, processing, self.pre]
         self.fixtures[7:7] = [pending, self.detail, self.groups, no_membership]
         self.verify()
@@ -204,7 +206,7 @@ class VerificationTests(unittest.TestCase):
 
     def test_paginated_collection(self):
         self.groups.payload["links"] = {"next": "https://secret.invalid/page"}
-        with self.assertRaisesRegex(notes.VerificationError, "pagination"):
+        with self.assertRaisesRegex(notes.VerificationError, "^groups: App Store Connect pagination"):
             self.verify()
 
     def test_malformed_response(self):
@@ -212,30 +214,105 @@ class VerificationTests(unittest.TestCase):
         with self.assertRaisesRegex(notes.VerificationError, "Malformed"):
             self.verify()
 
-    def test_wrong_build_beta_detail(self):
-        self.detail.payload["data"] = self.detail_data("IN_BETA_TESTING", build_id="wrong")
-        with self.assertRaisesRegex(notes.VerificationError, "different build"):
-            self.verify()
+    def test_beta_detail_reverse_linkage_is_optional(self):
+        for relationships in ({}, {"build": {"links": {"related": "opaque"}}}):
+            with self.subTest(relationships=relationships):
+                self.setUp()
+                self.detail.payload["data"]["relationships"] = relationships
+                self.verify()
 
-    def test_ambiguous_group(self):
-        self.groups.payload["data"].append(group("second"))
-        with self.assertRaisesRegex(notes.VerificationError, "Expected one internal group"):
-            self.verify()
+    def test_reject_malformed_or_conflicting_beta_detail_reverse_linkage(self):
+        for relationships in (
+            None, [], {"build": None}, {"build": {"data": None}},
+            {"build": {"data": []}}, {"build": {"links": None}},
+            {"build": link("apps", BUILD_ID)},
+            {"build": link("builds", "wrong")},
+        ):
+            with self.subTest(relationships=relationships):
+                self.setUp()
+                self.detail.payload["data"]["relationships"] = relationships
+                with self.assertRaisesRegex(notes.VerificationError, "^detail"):
+                    self.verify()
 
-    def test_membership_cannot_confirm_a_different_build(self):
-        self.membership.payload["data"] = [build(identifier="wrong")]
-        with self.assertRaisesRegex(notes.VerificationError, "different or invalid build"):
+    def test_unrecognized_detail_state(self):
+        self.detail.payload["data"] = self.detail_data("REDACT_INTERNAL_STATE")
+        with self.assertRaisesRegex(notes.VerificationError, "^detail") as caught:
             self.verify()
+        self.assertNotIn("REDACT", str(caught.exception))
 
-    def test_membership_cannot_confirm_a_different_group(self):
-        self.membership.payload["data"] = [build(group="wrong")]
-        with self.assertRaisesRegex(notes.VerificationError, "did not link"):
+    def test_sole_internal_group_can_omit_access_flag(self):
+        self.groups.payload["data"] = [group(), group("external", isInternalGroup=False)]
+        self.verify()
+
+    def test_only_explicit_all_builds_group_qualifies_among_multiple_internal_groups(self):
+        self.groups.payload["data"].extend([
+            group("unspecified"), group("restricted", hasAccessToAllBuilds=False),
+            group("external", isInternalGroup=False, hasAccessToAllBuilds=True),
+        ])
+        self.verify()
+
+    def test_ineligible_or_malformed_groups(self):
+        for groups in (
+            [group("first", hasAccessToAllBuilds=True), group("second", hasAccessToAllBuilds=True)],
+            [group(), group("second")],
+            [group(), group("restricted", hasAccessToAllBuilds=False)],
+            [group(hasAccessToAllBuilds=False)],
+            [group(isInternalGroup=False, hasAccessToAllBuilds=True)],
+            [group(hasAccessToAllBuilds=None)],
+            [group(hasAccessToAllBuilds="true")],
+            [group(isInternalGroup=1, hasAccessToAllBuilds=True)],
+            [resource("betaGroups", GROUP_ID, hasAccessToAllBuilds=True)],
+            [group(), group(isInternalGroup=False)],
+        ):
+            with self.subTest(groups=groups):
+                self.setUp()
+                self.groups.payload["data"] = groups
+                with self.assertRaisesRegex(notes.VerificationError, "^groups"):
+                    self.verify()
+
+    def test_membership_accepts_multiple_ids_with_exact_match(self):
+        self.membership.payload["data"] = [member("wrong"), member(), member("other")]
+        self.verify()
+
+    def test_membership_rejects_duplicates_and_malformed_data(self):
+        for data in ([member(), member()], [member(), {"type": "apps", "id": "bad"}],
+                     [member(), {"type": "builds", "id": ""}], None, member()):
+            with self.subTest(data=data):
+                self.setUp()
+                self.membership.payload["data"] = data
+                with self.assertRaisesRegex(notes.VerificationError, "^membership"):
+                    self.verify()
+
+    def test_paginated_membership_does_not_confirm_even_with_exact_match(self):
+        self.membership.payload["links"] = {"next": "https://secret.invalid/page"}
+        with self.assertRaisesRegex(notes.VerificationError, "^membership.*pagination") as caught:
             self.verify()
+        self.assertNotIn("secret.invalid", str(caught.exception))
+
+    def test_pinned_build_with_exact_notes(self):
+        del self.detail.payload["data"]["relationships"]
+        self.verify(expected_build_id=BUILD_ID)
+
+    def test_pinned_build_refuses_wrong_identity_before_notes(self):
+        with self.assertRaisesRegex(notes.VerificationError, "[Bb]uild"):
+            self.verify(expected_build_id="wrong")
+        self.assertIn(self.localizations, self.fixtures)
+        self.assertNotIn("notes", self.report)
+
+    def test_pinned_build_refuses_missing_or_changed_notes_without_writes(self):
+        for localizations in ([], [localization("Changed")], [localization(RELEASE_NOTES, "fr-FR")]):
+            with self.subTest(localizations=localizations):
+                self.setUp()
+                self.localizations.payload["data"] = localizations
+                with self.assertRaisesRegex(notes.VerificationError, "notes"):
+                    self.verify(expected_build_id=BUILD_ID)
+                self.assertEqual(self.fixtures, [self.detail, self.groups, self.membership])
+                self.assertNotIn("notes", self.report)
 
     def test_unavailable_membership_times_out_under_the_same_budget(self):
         self.membership.payload["data"] = []
         self.fixtures += [self.detail, self.groups, self.membership] * 39
-        with self.assertRaisesRegex(notes.VerificationError, "Timed out"):
+        with self.assertRaisesRegex(notes.VerificationError, "^membership: Timed out"):
             self.verify()
         self.assertEqual(self.clock.time, 1200)
         self.assertEqual(self.report["notes"], "verified")
@@ -247,6 +324,24 @@ class TransportTests(unittest.TestCase):
         self.opener = Mock()
         self.api = notes.Apple(notes.Budget(), token=lambda: "REDACT_BEARER",
                                opener=self.opener)
+
+    def test_read_only_refuses_non_get_and_get_with_body_before_credentials(self):
+        token = Mock()
+        api = notes.Apple(notes.Budget(), token=token, opener=self.opener, read_only=True)
+        for kwargs in ({"method": "POST"}, {"method": "PATCH", "data": {}},
+                       {"method": "DELETE"}, {"method": "GET", "data": {}}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(notes.VerificationError):
+                    api.call("/apps", **kwargs)
+        token.assert_not_called()
+        self.opener.open.assert_not_called()
+
+    def test_duplicate_json_keys_are_rejected_without_echoing_data(self):
+        self.opener.open.return_value = io.BytesIO(
+            b'{"data": [{"id": "REDACT_FIRST", "id": "REDACT_SECOND"}]}'
+        )
+        with self.assertRaisesRegex(notes.VerificationError, "^Malformed App Store Connect JSON.$"):
+            self.api.call("/apps")
 
     def test_bad_json_never_echoes_body(self):
         self.opener.open.return_value = io.BytesIO(b'<html>REDACT_BODY</html>')
