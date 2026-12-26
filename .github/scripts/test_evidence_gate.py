@@ -307,6 +307,25 @@ class GateTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "^gate_observation_rejected$"):
             gate.observe(self.run)
 
+    def test_observer_exposes_reused_sources_only_after_rechecks_pass(self):
+        self.reused("27")
+        self.complete()
+        sources = []
+        original_jobs = gate.jobs
+
+        def changed_jobs(run, completed, *, observe=False):
+            records = original_jobs(run, completed, observe=observe)
+            if gate.jobs.call_count == 2:
+                records[gate.SELECT]["id"] += 10
+            return records
+
+        with patch.object(gate, "jobs", side_effect=changed_jobs):
+            with self.assertRaises(ValueError):
+                gate.observe(self.run, sources=sources)
+        self.assertEqual(sources, [])
+        gate.observe(self.run, sources=sources)
+        self.assertEqual(sources, [self.source])
+
     def test_observer_requires_exact_skipped_delivery_jobs(self):
         self.complete()
         for job in self.records[-2:]:

@@ -209,7 +209,7 @@ def reuse(run, lane, job, decision, tree, runs):
     return verified
 
 
-def verify(run, resolved, decisions, records, env, *, reviewed_commit=None):
+def verify(run, resolved, decisions, records, env, *, reviewed_commit=None, sources=None):
     _, _, _, commit, base, head, tree, main_matches, changed = resolved
     require(set(decisions) == set(LANES) and all(
         PR_DECISION.fullmatch(decision) for decision in decisions.values()
@@ -230,7 +230,7 @@ def verify(run, resolved, decisions, records, env, *, reviewed_commit=None):
     else:
         runs = []
     current = None if env is None else (run["id"], run["run_attempt"])
-    lines, sources = [], []
+    lines, verified_sources = [], []
     rejected = False
     for lane in LANES:
         job = records[JOB_NAMES[lane]]
@@ -247,7 +247,7 @@ def verify(run, resolved, decisions, records, env, *, reviewed_commit=None):
                 source = None
             else:
                 source = reuse(run, lane, job, decision, tree, runs)
-                sources.append(source[0])
+                verified_sources.append(source[0])
         except shadow.DATA_ERRORS:
             rejected = True
             reason = "fresh_proof_rejected" if decision == "fresh" else "source_proof_rejected"
@@ -257,10 +257,12 @@ def verify(run, resolved, decisions, records, env, *, reviewed_commit=None):
                                     job["conclusion"], "verified_proof", run, result, source))
     if rejected:
         raise CoverageRejected(lines)
-    for source in sources:
+    for source in verified_sources:
         shadow.refresh_run(source)
     recheck(run, resolved, env)
     require(jobs(run, completed=env is None, observe=env is None) == records, "jobs_changed")
+    if sources is not None:
+        sources.extend(verified_sources)
     return lines
 
 
@@ -292,7 +294,7 @@ def markers(log, commit):
     return decisions
 
 
-def observe(run):
+def observe(run, *, sources=None):
     try:
         match(run, SUCCESS, "completed_run")
         resolved = target(run)
@@ -305,7 +307,8 @@ def observe(run):
         records = jobs(run, completed=True, observe=True)
         log = _download(f"actions/jobs/{records[GATE]['id']}/logs", 8 * MIB)
         decisions = markers(log, resolved[3])
-        return verify(run, resolved, decisions, records, env=None, reviewed_commit=reviewed_commit)
+        return verify(run, resolved, decisions, records, env=None, reviewed_commit=reviewed_commit,
+                      sources=sources)
     except shadow.DATA_ERRORS:
         raise ValueError("gate_observation_rejected") from None
 
