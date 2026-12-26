@@ -87,6 +87,8 @@ For policy drift before promotion, the owner verifies the fresh records offline 
 
 #### Verify jobs
 
+Use the API job name field in both the gate and rerun guard. The workflow IDs test and test26 have display names “iOS simulator tests” and “Integrated iOS 26 simulator tests” respectively. Only the manifest job field uses the workflow job ID.
+
 - Gate receives decisions through LANE26 and LANE27. Read actions/runs/ID/attempts/N/jobs?per_page=100 and check complete list and exact run, attempt, head, name, status and conclusion of selector and both simulator jobs. Require selector success.
 - Fresh requires proof with current tuple, explicit commit and PR parents when applicable. Retry proof reads at most three times with ten-second intervals for log availability. Never retry the job.
 - Reuse requires a skipped job with no assigned runner or steps and a successful source in the bounded snapshot. Re-fetch and verify the specified original job, run, attempt, cutoff, event and exact tree. Forbid self-reference, policy changes and partial reruns.
