@@ -1,5 +1,11 @@
 # Compare simulator decisions without changing CI
 
+## Simulator workflow consolidation on December 25, 2026
+
+Internal TestFlight (workflow ID `456963401`, path `.github/workflows/internal-testflight.yml`) supersedes the separate simulator workflows described below. Its iOS 26 job is `test26` (Integrated iOS 26 simulator tests), and its iOS 27 job is `test` (iOS simulator tests).
+
+For a pull request into develop, the observer requires two current proofs, one from each job in the same workflow run and attempt. A develop push supplies only the current iOS 27 proof. A manual promotion observation compares two historical sources, one per lane, without a current proof. [Simulator parity design](ci-simulator-parity.md)
+
 ## Problem and scope
 
 A fresh hosted proof shows what one job tested. Before skipping a future run we need to know whether the same evidence would still apply after a merge or promotion. Equal case counts cannot establish that the tested code, toolchain and test inputs match. The existing iOS 26 and iOS 27 workflows stay unconditional. Signing, delivery, branch settings and required checks stay unchanged.

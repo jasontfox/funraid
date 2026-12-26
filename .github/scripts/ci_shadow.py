@@ -17,7 +17,8 @@ from verify_evidence import (
 OWNER = "jasontfox"
 REPOSITORY = f"{OWNER}/funraid"
 LINK = f"https://github.com/{REPOSITORY}/actions/runs"
-LANES = {workflow: lane for lane, workflow in WORKFLOW_IDS.items()}
+WORKFLOW_ID = WORKFLOW_IDS["27"]
+WORKFLOW_PATH = evidence.WORKFLOWS["27"]
 RUN_FIELDS = (
     "id", "run_attempt", "head_sha", "workflow_id", "path", "event", "head_branch",
     "status", "conclusion", "created_at", "updated_at",
@@ -58,8 +59,8 @@ def trusted_main(env):
     return sha
 
 
-def run_identity(run, lane):
-    match(run, {"workflow_id": WORKFLOW_IDS[lane], "path": evidence.WORKFLOWS[lane]}, "workflow")
+def run_identity(run):
+    match(run, {"workflow_id": WORKFLOW_ID, "path": WORKFLOW_PATH}, "workflow")
     repository(run["repository"], owner=True)
     repository(run["head_repository"])
     for field in ("actor", "triggering_actor"):
@@ -70,15 +71,15 @@ def run_identity(run, lane):
     require(timestamp(run["created_at"]) <= timestamp(run["updated_at"]), "run_time")
 
 
-def refresh_run(run, lane):
+def refresh_run(run):
     fresh = api(f"actions/runs/{run['id']}")
-    run_identity(fresh, lane)
+    run_identity(fresh)
     match(fresh, {field: run[field] for field in RUN_FIELDS}, "run_changed")
     return fresh
 
 
-def workflow_runs(lane, query):
-    records = api(f"actions/workflows/{WORKFLOW_IDS[lane]}/runs?per_page=20&{query}")
+def workflow_runs(query):
+    records = api(f"actions/workflows/{WORKFLOW_ID}/runs?per_page=20&{query}")
     runs = records["workflow_runs"]
     require(type(runs) is list and len(runs) <= 20, "run_list")
     return runs
@@ -95,9 +96,9 @@ def related(run, current):
     )
 
 
-def latest(run, lane):
+def latest(run):
     query = f"event={run['event']}&head_sha={run['head_sha']}"
-    matching = [entry for entry in workflow_runs(lane, query) if related(entry, run)]
+    matching = [entry for entry in workflow_runs(query) if related(entry, run)]
     require(bool(matching), "latest_run_missing")
     for entry in matching:
         require(positive(entry["id"]), "latest_run_id")
@@ -114,18 +115,17 @@ def eligible_event(run, lane):
 def completion(envelope):
     event = envelope["workflow_run"]
     workflow = event["workflow_id"]
-    require(positive(workflow) and workflow in LANES and positive(event["id"]), "event_workflow")
-    lane = LANES[workflow]
+    require(positive(workflow) and workflow == WORKFLOW_ID and positive(event["id"]), "event_workflow")
     run = api(f"actions/runs/{event['id']}")
     match(run, {key: event[key] for key in ("id", "run_attempt", "head_sha", "workflow_id")},
           "stale_completion")
-    match(run, {"workflow_id": workflow, "path": evidence.WORKFLOWS[lane]}, "workflow")
-    if not eligible_event(run, lane):
+    match(run, {"workflow_id": WORKFLOW_ID, "path": WORKFLOW_PATH}, "workflow")
+    if not eligible_event(run, "27"):
         raise Ignored("unrelated_completion")
-    run_identity(run, lane)
-    if not latest(run, lane):
+    run_identity(run)
+    if not latest(run):
         raise Ignored("superseded_completion")
-    return lane, run
+    return run
 
 
 def pull_target(records, base, head, branch=None):
@@ -185,12 +185,12 @@ def manual_target(envelope, env):
 
 def source_match(lane, tree, cutoff, current):
     try:
-        runs = workflow_runs(lane, "status=success")
+        runs = workflow_runs("status=success")
     except DATA_ERRORS:
         return None
     for run in runs:
         try:
-            run_identity(run, lane)
+            run_identity(run)
             match(run, SUCCESS, "source_attempt")
             if (not eligible_event(run, lane) or (current and run["id"] == current["id"])
                     or timestamp(run["updated_at"]) >= cutoff):
@@ -200,7 +200,7 @@ def source_match(lane, tree, cutoff, current):
             require(git_id(hint), "source_hint")
             if run["event"] == "push" and hint != tree:
                 continue
-            source = proof(refresh_run(run, lane), lane)
+            source = proof(refresh_run(run), lane)
             if source["tree"] == tree and positive(source["job_id"]):
                 return run, source
         except DATA_ERRORS:
@@ -229,7 +229,8 @@ def summary(lane, tree, prediction, actual, reason, run=None, result=None, sourc
 
 
 def observe(envelope, env, started):
-    lane, tree, run, actual, result = "unavailable", "unavailable", None, "unavailable", None
+    lane, tree, run, actual = "unavailable", "unavailable", None, "unavailable"
+    results = {}
     stage = "invalid_observer"
     try:
         trusted_main(env)
@@ -237,7 +238,8 @@ def observe(envelope, env, started):
         event = env["GITHUB_EVENT_NAME"]
         stage = "invalid_event"
         if event == "workflow_run":
-            lane, run = completion(envelope)
+            run = completion(envelope)
+            lanes = ("26", "27") if run["event"] == "pull_request" else ("27",)
             actual = {"failure": "failure", "cancelled": "cancelled"}.get(
                 run.get("conclusion"), "unavailable"
             )
@@ -245,7 +247,6 @@ def observe(envelope, env, started):
             match(run, SUCCESS, stage)
             resolve = lambda: completed_target(run)
             cutoff = timestamp(run["created_at"])
-            lanes = (lane,)
         elif event == "workflow_dispatch":
             resolve = lambda: manual_target(envelope, env)
             cutoff = started
@@ -262,10 +263,15 @@ def observe(envelope, env, started):
         require(git_id(tree), "current_tree")
         if run is not None:
             stage = "invalid_current_proof"
-            verified = proof(run, lane, commit, base, head)
-            require(verified["commit"] == commit and verified["tree"] == tree
-                    and positive(verified["job_id"]), "current_proof_identity")
-            result, actual = verified, "success"
+            job_ids = set()
+            for lane in lanes:
+                verified = proof(run, lane, commit, base, head)
+                job = verified["job_id"]
+                require(verified["commit"] == commit and verified["tree"] == tree
+                        and positive(job) and job not in job_ids, "current_proof_identity")
+                results[lane] = verified
+                job_ids.add(job)
+            actual = "success"
 
         candidates = {
             selected_lane: None if changed else source_match(selected_lane, tree, cutoff, run)
@@ -275,9 +281,10 @@ def observe(envelope, env, started):
         comparisons = []
         rejected = False
         for lane, selected in candidates.items():
+            result = results.get(lane)
             if selected is not None:
                 try:
-                    refresh_run(selected[0], lane)
+                    refresh_run(selected[0])
                 except DATA_ERRORS:
                     selected = None
             prediction, reason = "Fresh", "policy_changed" if changed else "no_verified_source"
@@ -293,8 +300,8 @@ def observe(envelope, env, started):
             comparisons.append(summary(lane, tree, prediction, actual, reason, run, result, selected))
 
         if run is not None:
-            refresh_run(run, lane)
-            require(latest(run, lane), "latest_run_changed")
+            refresh_run(run)
+            require(latest(run), "latest_run_changed")
         require(resolve() == target, "target_changed")
         trusted_main(env)
         return int(rejected), comparisons
@@ -302,7 +309,7 @@ def observe(envelope, env, started):
         return 0, [f"- Ignored | {error}"]
     except DATA_ERRORS:
         return 1, [summary(lane, tree if git_id(tree) else "unavailable",
-                           "Reject", actual, stage, run, result)]
+                           "Reject", actual, stage, run, results.get(lane))]
 
 
 def main():

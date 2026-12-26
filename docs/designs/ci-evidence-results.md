@@ -1,5 +1,11 @@
 # CI evidence verification results
 
+## Simulator workflow consolidation on December 25, 2026
+
+Internal TestFlight (workflow ID `456963401`, path `.github/workflows/internal-testflight.yml`) supersedes the standalone iOS 26 workflow in the historical results and collection procedure below. Its iOS 26 job is `test26` (Integrated iOS 26 simulator tests), and its iOS 27 job is `test` (iOS simulator tests).
+
+For a pull request into develop, collect two current proofs from the same workflow run and attempt using each job's own log and artifacts. A develop push supplies only the current iOS 27 proof. A manual promotion observation compares two historical sources, one per lane, without a current proof. [Simulator parity design](ci-simulator-parity.md)
+
 ## Hosted acceptance
 
 On December 25, 2026, an independent operator verified both hosted simulator workflows for PR #99 using the reviewed verifier at candidate `29e258e078d5f7acf84f53f55363b7df73bb08de`. GitHub's test merge was `02f0ee8dbce199d7ff14eaba75ebd4fa4782a701`, with ordered parents `11304412c7493505fb3edd5003e507064f028f2f` and the candidate SHA. The tree was `c105d687d15327d92d1ab356fc35654a7f09e577`. Both offline CLI invocations exited 0. Fresh authenticated reads confirmed the same PR, remote refs, runs and attempts after verification. [PR #99](https://github.com/jasontfox/funraid/pull/99)

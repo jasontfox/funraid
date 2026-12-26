@@ -23,8 +23,8 @@ CHECKOUT = "Run actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10"
 CHECK_FIXTURES = "Check evidence fixtures"
 UPLOAD_EVIDENCE = "Upload simulator evidence"
 UPLOAD_IMAGES = "Upload action button screenshots"
-WORKFLOW_IDS = {"26": 467233936, "27": 456963401}
-JOB_NAMES = {"26": "iOS 26 simulator tests", "27": "iOS simulator tests"}
+WORKFLOW_IDS = {"26": 456963401, "27": 456963401}
+JOB_NAMES = {"26": "Integrated iOS 26 simulator tests", "27": "iOS simulator tests"}
 RUNNER_LABELS = {"26": "macos-26", "27": "xcode-27"}
 LANE_STEPS = {
     "26": (
@@ -124,7 +124,8 @@ def merge_parents(commit):
 
 def verify_run(run, lane, commit, base, head):
     match(run, {
-        **SUCCESS, "workflow_id": WORKFLOW_IDS[lane], "path": evidence.WORKFLOWS[lane],
+        **SUCCESS, "workflow_id": WORKFLOW_IDS[lane],
+        "path": evidence.WORKFLOWS[lane],
     }, "unexpected workflow run")
     require(positive(run["id"]) and positive(run["run_attempt"]), "invalid run identity")
     match(run["repository"], {"id": REPOSITORY_ID}, "unexpected repository")
@@ -149,7 +150,8 @@ def step_names(lane):
 
 
 def verify_job(jobs, run, lane, now):
-    matches = [job for job in jobs if job.get("name") == JOB_NAMES[lane]]
+    job_name = JOB_NAMES[lane]
+    matches = [job for job in jobs if job.get("name") == job_name]
     require(len(matches) == 1, "missing or ambiguous simulator job")
     job = matches[0]
     match(job, {
@@ -284,7 +286,9 @@ def verify(lane, commit, directory, base=None, head=None, now=None):
         now = datetime.now(timezone.utc)
     run = decode(read_limited(directory / "run.json", 8 * MIB))
     verify_run(run, lane, commit, base, head)
-    start, end, steps = verify_job(records(directory, "jobs"), run, lane, now)
+    start, end, steps = verify_job(
+        records(directory, "jobs"), run, lane, now,
+    )
     lines = log_lines(read_limited(directory / "job.log", 64 * MIB))
     verify_checkout(lines, steps[CHECKOUT], commit)
     artifacts = records(directory, "artifacts")
