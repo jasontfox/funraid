@@ -1,4 +1,4 @@
-"""Compare verified hosted simulator results without granting reuse authority."""
+"""Observe verified hosted simulator coverage from protected main."""
 
 from datetime import datetime, timezone
 import os
@@ -165,15 +165,6 @@ def pull_target(records, base, head, branch=None):
     return number, head_ref, commit, base_sha, head, changed
 
 
-def completed_target(run):
-    branch, head = run["head_branch"], run["head_sha"]
-    if run["event"] == "push":
-        require(branch_tip("develop") == head and fetch(head) == head, "develop_changed")
-        return None, branch, head, None, None, False
-    query = f"pulls?state=open&base=develop&head={quote(f'{OWNER}:{branch}', safe='')}"
-    return pull_target(api(query), "develop", head, branch)
-
-
 def manual_target(envelope, env):
     match(env, {"GITHUB_ACTOR": OWNER, "GITHUB_TRIGGERING_ACTOR": OWNER}, "dispatch_actor")
     inputs = envelope["inputs"]
@@ -186,8 +177,8 @@ def manual_target(envelope, env):
 
 
 def source_match(lane, tree, cutoff, current, runs=None):
-    # During staging only the dormant gate searches for develop push proofs in lane 26.
-    staged_gate = runs is not None
+    # The gate searches its supplied snapshot for develop push proofs in both lanes.
+    gate_snapshot = runs is not None
     try:
         if runs is None:
             runs = workflow_runs("status=success")
@@ -197,7 +188,7 @@ def source_match(lane, tree, cutoff, current, runs=None):
         try:
             run_identity(run)
             match(run, SUCCESS, "source_attempt")
-            if (not eligible_event(run, "27" if staged_gate else lane)
+            if (not eligible_event(run, "27" if gate_snapshot else lane)
                     or (current and run["id"] == current["id"])
                     or timestamp(run["updated_at"]) >= cutoff):
                 continue
@@ -235,8 +226,7 @@ def summary(lane, tree, prediction, actual, reason, run=None, result=None, sourc
 
 
 def observe(envelope, env, started):
-    lane, tree, run, actual = "unavailable", "unavailable", None, "unavailable"
-    results = {}
+    tree, run, actual = "unavailable", None, "unavailable"
     stage = "invalid_observer"
     try:
         trusted_main(env)
@@ -245,49 +235,37 @@ def observe(envelope, env, started):
         stage = "invalid_event"
         if event == "workflow_run":
             run = completion(envelope)
-            lanes = ("26", "27") if run["event"] == "pull_request" else ("27",)
             actual = {"failure": "failure", "cancelled": "cancelled"}.get(
                 run.get("conclusion"), "unavailable"
             )
             stage = "unsuccessful_current_run"
             match(run, SUCCESS, stage)
-            resolve = lambda: completed_target(run)
-            cutoff = timestamp(run["created_at"])
-        elif event == "workflow_dispatch":
-            resolve = lambda: manual_target(envelope, env)
-            cutoff = started
-            lanes = ("26", "27")
-        else:
+
+            from ci_gate import observe as observe_gate
+
+            stage = "gate_observation_rejected"
+            lines = observe_gate(run)
+            stage = "invalid_final_identity"
+            trusted_main(env)
+            return 0, lines
+        if event != "workflow_dispatch":
             raise Ignored("unrelated_event")
 
         stage = "invalid_current_target"
-        target = resolve()
-        _, _, commit, base, head, changed = target
+        target = manual_target(envelope, env)
+        _, _, commit, _, _, changed = target
         stage = "invalid_current_policy"
         with _without_tokens():
             tree = evidence.identity(commit)["tree"]
         require(git_id(tree), "current_tree")
-        if run is not None:
-            stage = "invalid_current_proof"
-            job_ids = set()
-            for lane in lanes:
-                verified = proof(run, lane, commit, base, head)
-                job = verified["job_id"]
-                require(verified["commit"] == commit and verified["tree"] == tree
-                        and positive(job) and job not in job_ids, "current_proof_identity")
-                results[lane] = verified
-                job_ids.add(job)
-            actual = "success"
-
         candidates = {
-            selected_lane: None if changed else source_match(selected_lane, tree, cutoff, run)
-            for selected_lane in lanes
+            lane: None if changed else source_match(lane, tree, started, None)
+            for lane in ("26", "27")
         }
+
         stage = "invalid_final_identity"
         comparisons = []
-        rejected = False
         for lane, selected in candidates.items():
-            result = results.get(lane)
             if selected is not None:
                 try:
                     refresh_run(selected[0])
@@ -295,27 +273,17 @@ def observe(envelope, env, started):
                     selected = None
             prediction, reason = "Fresh", "policy_changed" if changed else "no_verified_source"
             if selected is not None:
-                prior = selected[1]
-                if result is None:
-                    prediction, reason = "Reuse", "current_result_and_images_unavailable"
-                elif result["cases"] == prior["cases"] and result["images"] == prior["images"]:
-                    prediction, reason = "Reuse", "verified_match"
-                else:
-                    prediction, reason = "Reject", "result_mismatch"
-                    rejected = True
-            comparisons.append(summary(lane, tree, prediction, actual, reason, run, result, selected))
+                prediction, reason = "Reuse", "current_result_and_images_unavailable"
+            comparisons.append(summary(lane, tree, prediction, actual, reason, source=selected))
 
-        if run is not None:
-            refresh_run(run)
-            require(latest(run), "latest_run_changed")
-        require(resolve() == target, "target_changed")
+        require(manual_target(envelope, env) == target, "target_changed")
         trusted_main(env)
-        return int(rejected), comparisons
+        return 0, comparisons
     except Ignored as error:
         return 0, [f"- Ignored | {error}"]
     except DATA_ERRORS:
-        return 1, [summary(lane, tree if git_id(tree) else "unavailable",
-                           "Reject", actual, stage, run, results.get(lane))]
+        return 1, [summary("unavailable", tree if git_id(tree) else "unavailable",
+                           "Reject", actual, stage, run)]
 
 
 def main():
