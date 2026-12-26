@@ -1,8 +1,8 @@
 # Internal TestFlight
 
-The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) runs Funraid's iOS simulator tests for pull requests and pushes to `develop`. After tests pass, a manual run on protected `develop` in `jasontfox/funraid` can sign and upload an internal-only build. GitHub serializes trusted runs without canceling an active delivery.
+The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) verifies simulator coverage for pull requests, pushes to `develop`, and owner dispatches. A live dispatch on protected `develop` requires a successful rehearsal with the same inputs. GitHub serializes trusted runs without canceling an active delivery.
 
-Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and the iOS 27.2 SDK. The test job uses an iPhone 17e simulator running iOS 27.2. The Xcode 27.3 update is deferred until GitHub completes its runner image rollout and a fresh pull request run verifies that toolchain. [Upgrade plan](ios-27-sdk-upgrade-plan.md)
+The iOS 27 simulator and upload jobs use GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and the iOS 27.2 SDK. The simulator job uses an iPhone 17e running iOS 27.2. A separate runner executes the iOS 26 simulator lane. [Xcode 27.3 upgrade plan](ios-27-sdk-upgrade-plan.md)
 
 ## One-time setup
 
@@ -28,19 +28,36 @@ Both jobs run on GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and 
      gh secret set TESTFLIGHT_CERTIFICATE_BASE64 --repo jasontfox/funraid --env testflight
    ```
 
-6. In **App Store Connect → Funraid → TestFlight**, create an internal testing group, enable **Automatic distribution**, and add the intended App Store Connect users. Each processed CI build can then reach the group automatically. [Apple internal testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
+6. In **App Store Connect → Funraid → TestFlight**, create one internal testing group with access to all builds, enable **Automatic distribution**, and add the intended App Store Connect users. Each processed CI build can then reach the group automatically. [Apple internal testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/)
 7. Under **GitHub Settings → Secrets and variables → Actions → Variables**, set the repository variable `TESTFLIGHT_UPLOAD_ENABLED` to `true` once the environment and Apple assets are ready. Remove the variable or set it to `false` to pause future uploads.
 
-## Run and verify
+## Rehearse and deliver
 
-Push the annotated release tag on the verified integration commit and confirm that the remote `develop` tip equals the peeled tag commit. Once the workflow is present on the default branch, open **Actions → Internal TestFlight → Run workflow**, select `develop`, and enter the tag (for example, `v0.23.0`) as `release_tag`. Before signing, the workflow checks that the annotated tag points to the tested commit and that both app configurations have the tagged marketing version. The signing job uses a detached checkout of that commit.
+1. Confirm that the reviewed workflow and dispatch inputs have been promoted to protected `main` and reconciled into protected `develop`. On the release commit, set both marketing versions and put the approved What to Test text in `release-notes/X.Y.Z.md`. Use the same text for the GitHub release and en-US What to Test. The workflow removes one final LF for display and hashes the original file bytes.
+2. Obtain owner authorization to publish the annotated `vX.Y.Z` tag and release. Verify that the tag points directly to the full SHA at the protected `develop` tip.
+3. As `jasontfox`, open **Actions → Internal TestFlight → Run workflow**, choose `develop`, and enter the following rehearsal inputs.
 
-After the upload, verify the archived version and build in GitHub Actions, confirm that App Store Connect finishes processing, and check that the internal group sees the build.
+   | Input | Rehearsal value |
+   | --- | --- |
+   | `commit` | Full lowercase commit SHA at the protected `develop` tip |
+   | `version` | The three-part version without `v` |
+   | `source_run` | Optional numeric Actions run ID with verified original evidence for both simulator lanes on the exact tree |
+   | `dry_run` | `true` |
+   | `dry_run_id` | Leave empty |
 
-Reruns reuse the original workflow revision, commit, and build number. A run created before the rerun check was added retains the previous behavior and skips the upload job on every rerun. On newer runs, **Re-run all jobs** can retry delivery if the original commit is still the tip of `develop` and GitHub's job history accounts for every prior attempt. An attempt qualifies if **Upload to App Store Connect** was explicitly skipped, or if no upload job steps were recorded and the upload job was skipped or acquired no runner. A complete attempt containing only the simulator test job also qualifies. [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+   Leaving `source_run` empty allows the workflow to find eligible evidence and run any uncovered lane. An explicit source with unusable evidence fails before simulator jobs start.
+4. Confirm the rehearsal's latest attempt succeeded and both **Upload internal TestFlight build** and **Confirm internal TestFlight build** were skipped. Copy the numeric rehearsal ID from the gate summary or the end of the `/actions/runs/ID` URL. Rehearsal proof is usable for up to seven days and becomes invalid sooner if GitHub expires it or the original evidence changes.
+5. Obtain separate owner authorization for live delivery. As `jasontfox`, dispatch again on `develop` with the exact same `commit`, `version`, and `source_run` (including an empty source). Set `dry_run` to `false` and enter the rehearsal ID as `dry_run_id`. Keep `TESTFLIGHT_UPLOAD_ENABLED` enabled for the live run. The workflow repeats its proof and history checks before signing and before upload.
+6. Record the intended build number, verified archive SHA-256, upload result, and confirmation result from GitHub Actions. **Confirm internal TestFlight build** verifies the exact build's processing status, en-US What to Test text, and availability in the sole internal group with access to all builds. Ask a tester to confirm receipt when available and record receipt separately.
 
-The check runs before signing or upload credentials are used. If a prior upload may have started, check App Store Connect for the exact app version and build number, including builds still processing. If the build is absent and you still need to deliver it, start a fresh run on `develop` with the release tag still at its tip to obtain a new build number.
+CI uses `1000 + github.run_number` for `CFBundleVersion` and enforces the owner-confirmed floor of 1033. Keep the workflow identity and reserve this sequence for CI, including numbers consumed by tests and rehearsals.
 
-CI uses `1000 + github.run_number` for `CFBundleVersion`. Keep build numbers above 1000 reserved for this workflow and keep its workflow identity so GitHub continues its run number sequence. Organizer first uploaded Funraid `0.21.2 (27)`. For a manual delivery of a version already uploaded by CI, coordinate the next build number with the workflow to avoid duplicates.
+## Retry and recover
+
+Use **Re-run all jobs** only after identifying a pre-upload failure. A live attempt can proceed only when its rehearsal and original proofs remain valid, its exact commit remains the protected `develop` tip, and the dispatch history rules out any prior upload for that commit. Missing or ambiguous history blocks delivery. A full rerun keeps the original build number, so confirm the history of that number before retrying. Create a new rehearsal if the proof expires. [GitHub rerun behavior](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/re-run-workflows-and-jobs)
+
+If upload may have started or confirmation failed, pause further delivery and reconcile the exact version and build number in App Store Connect, including builds still processing. Once Apple has accepted the build, repair only its metadata in App Store Connect. Check its processing state, compare en-US What to Test with the tagged notes, and verify internal group visibility. Never rerun a possible upload.
+
+To back out the tooling, pause `TESTFLIGHT_UPLOAD_ENABLED`, let outstanding attempts finish or cancel, and reconcile Apple before restoring the last verified workflow through a protected pull request.
 
 The marketing version comes from the project's Release build settings. Funraid uses Apple's system HTTPS and Keychain, and declares `ITSAppUsesNonExemptEncryption=false`. Revisit this declaration if the app's cryptography changes. [Apple export compliance](https://developer.apple.com/documentation/security/complying-with-encryption-export-regulations)

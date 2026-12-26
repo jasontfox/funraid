@@ -1,6 +1,5 @@
 """Offline tests for the integrated simulator workflow."""
 
-import importlib.util
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -12,15 +11,7 @@ from test_evidence_verifier import ATTEMPT, BASE, HEAD, NOW, RUN, Fixture
 
 STANDALONE_PATH = ".github/workflows/ios-26-tests.yml"
 STANDALONE_JOB = "iOS 26 simulator tests"
-INTEGRATED_JOB = "Integrated iOS 26 simulator tests"
 STANDALONE_ID = 467233936
-
-spec = importlib.util.spec_from_file_location(
-    "testflight_rerun", Path(__file__).with_name("testflight-rerun.py"),
-)
-rerun = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(rerun)
-
 
 class EvidenceParityTests(unittest.TestCase):
     def setUp(self):
@@ -82,88 +73,6 @@ class EvidenceParityTests(unittest.TestCase):
                     fixture.artifacts[kind][field] = crossed
                     with self.assertRaises(ValueError):
                         self.verify(fixture)
-
-
-class RerunHistoryTests(unittest.TestCase):
-    def setUp(self):
-        self.test_job = self.job(rerun.TEST_JOB, conclusion="success", runner_id=1)
-        self.skipped_jobs = [
-            self.job(name) for name in (
-                INTEGRATED_JOB, "Select simulator coverage", "Verify simulator coverage",
-            )
-        ]
-        self.upload_job = self.job(rerun.UPLOAD_JOB)
-
-    def job(self, name, **fields):
-        return {
-            "name": name, "run_id": RUN, "head_sha": HEAD, "status": "completed",
-            "conclusion": "skipped", "runner_id": None, "steps": [], **fields,
-        }
-
-    def check(self, jobs, total_count=None):
-        history = {"jobs": jobs, "total_count": len(jobs) if total_count is None else total_count}
-        with patch.object(rerun, "github_api", return_value=history) as api:
-            rerun.check_attempt(RUN, HEAD, ATTEMPT - 1)
-        api.assert_called_once_with(f"actions/runs/{RUN}/attempts/{ATTEMPT - 1}/jobs?per_page=100")
-
-    def test_accepts_skipped_dispatch_jobs_with_existing_history(self):
-        self.check([self.test_job])
-        self.check([self.test_job, self.upload_job])
-        self.check([self.test_job, self.skipped_jobs[0]])
-        self.check([self.test_job, *self.skipped_jobs, self.upload_job])
-        self.check([
-            self.test_job,
-            *[{**job, "runner_id": 0} for job in self.skipped_jobs],
-            self.upload_job,
-        ])
-
-    def test_rejects_executed_or_malformed_skipped_dispatch_job(self):
-        malformed_fields = [
-            {"conclusion": "success"}, {"runner_id": 123}, {"status": "in_progress"},
-            {"runner_id": False}, {"runner_id": 0.0}, {"runner_id": "0"},
-            {"head_sha": BASE}, {"run_id": RUN + 1},
-            {"steps": [{"name": "Check evidence fixtures", "conclusion": "success"}]},
-            {"steps": None}, {"steps": {}}, {"steps": ""},
-        ]
-        for job in self.skipped_jobs:
-            for fields in malformed_fields:
-                with self.subTest(name=job["name"], fields=fields):
-                    with self.assertRaises(ValueError):
-                        self.check([self.test_job, {**job, **fields}, self.upload_job])
-            for field in ("status", "conclusion", "runner_id", "steps"):
-                with self.subTest(name=job["name"], missing=field):
-                    incomplete = job.copy()
-                    del incomplete[field]
-                    with self.assertRaises(KeyError):
-                        self.check([self.test_job, incomplete, self.upload_job])
-
-    def test_rejects_incomplete_unexpected_or_duplicate_history(self):
-        for jobs, count in [
-            ([self.test_job, *self.skipped_jobs], 5),
-            ([self.test_job, self.job("Unexpected simulator tests")], 2),
-            *[([self.test_job, job, job], 3) for job in self.skipped_jobs],
-        ]:
-            with self.subTest(jobs=jobs, count=count):
-                with self.assertRaises(ValueError):
-                    self.check(jobs, total_count=count)
-
-    def test_skipped_dispatch_jobs_cannot_override_upload_guard(self):
-        upload_step = {"name": rerun.UPLOAD_STEP, "status": "completed"}
-        for conclusion, steps in [
-            ("success", []),
-            ("failure", [{**upload_step, "conclusion": "success"}]),
-            ("failure", [{**upload_step, "conclusion": "failure"}]),
-            ("failure", {}),
-        ]:
-            with self.subTest(conclusion=conclusion, steps=steps):
-                upload = {**self.upload_job, "conclusion": conclusion, "steps": steps}
-                with self.assertRaises(ValueError):
-                    self.check([self.test_job, *self.skipped_jobs, upload])
-        upload = {
-            **self.upload_job, "conclusion": "failure", "runner_id": 1,
-            "steps": [{**upload_step, "conclusion": "skipped"}],
-        }
-        self.check([self.test_job, *self.skipped_jobs, upload])
 
 
 if __name__ == "__main__":
