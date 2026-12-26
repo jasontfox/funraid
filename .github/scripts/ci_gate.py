@@ -15,12 +15,15 @@ from verify_evidence import JOB_NAMES, MIB, SUCCESS, git_id, log_lines, match, p
 LANES = ("26", "27")
 SELECT = "Select simulator coverage"
 GATE = "Verify simulator coverage"
+DELIVERY = ("Upload internal TestFlight build", "Confirm internal TestFlight build")
 ACTIVE = {"status": "in_progress", "conclusion": None}
 DECIMAL = r"[1-9][0-9]{0,18}"
 REUSE = rf"{DECIMAL}\.{DECIMAL}\.{DECIMAL}"
 MARKER = "FUNRAID_PROOF"
+MERGE_MARKER = "FUNRAID_MERGE"
 DECISION = re.compile(rf"fresh|{REUSE}")
-MARKER_LINE = re.compile(rf"{MARKER} (26|27) ({DECISION.pattern})")
+PR_DECISION = re.compile(rf"{DECISION.pattern}|docs")
+MARKER_LINE = re.compile(rf"{MARKER} (26|27) ({PR_DECISION.pattern})")
 
 
 class CoverageRejected(ValueError):
@@ -39,33 +42,37 @@ def active(env):
     return run
 
 
+def association(run, number):
+    records = run.get("pull_requests", [])
+    require(type(records) is list, "run_pull_requests")
+    if records:
+        require(len(records) == 1 and positive(records[0]["number"]), "run_pull_requests")
+        match(records[0], {"number": number}, "run_pull_requests")
+
+
 def target(run):
     shadow.run_identity(run)
-    require(run["event"] in ("pull_request", "push") and shadow.latest(run), "latest_run")
+    require(run["event"] == "pull_request" and shadow.latest(run), "latest_run")
     main = shadow.branch_tip("main")
-    develop = shadow.branch_tip("develop")
-    require(shadow.fetch(main) == main and shadow.fetch(develop) == develop, "base_fetch")
+    require(shadow.fetch(main) == main, "base_fetch")
     branch, head = run["head_branch"], run["head_sha"]
-    if run["event"] == "push":
-        require(branch == "develop" and head == develop, "develop_push")
-        commit, base, parent = head, None, None
-        number, changed = None, False
-    else:
-        query = quote(f"{shadow.OWNER}:{branch}", safe="")
-        records = shadow.api(f"pulls?state=open&head={query}&per_page=100")
-        require(type(records) is list and len(records) == 1, "pull_count")
-        base_ref = records[0]["base"]["ref"]
-        require(base_ref in ("develop", "main"), "pull_base")
-        number, ref, commit, base, parent, changed = shadow.pull_target(
-            records, base_ref, head, branch if base_ref == "develop" else None
-        )
-        require(ref == branch and base == {"develop": develop, "main": main}[base_ref], "pull_ref")
+    query = quote(f"{shadow.OWNER}:{branch}", safe="")
+    records = shadow.api(f"pulls?state=open&head={query}&per_page=100")
+    number, ref, commit, base, parent, changed = shadow.pull_target(records, "main", head, branch)
+    require(ref == branch and base == main, "pull_ref")
+    association(run, number)
     with _without_tokens():
-        main_matches = evidence.same_policy(main, commit)
         tree = evidence._object_id(evidence._git("rev-parse", f"{commit}^{{tree}}"))
-    if number is not None and not main_matches and not changed:
-        shadow.policy_review(records[0], head)
-    return main, develop, number, commit, base, parent, tree, main_matches, changed
+    return main, main, number, commit, base, parent, tree, not changed, changed
+
+
+def docs_eligible(run, resolved):
+    _, _, _, commit, base, _, _, main_matches, changed = resolved
+    if (run["event"] != "pull_request" or run["head_branch"].startswith("release/")
+            or changed or not main_matches):
+        return False
+    with _without_tokens():
+        return evidence.docs_only(base, commit)
 
 
 def checkout(env, commit):
@@ -88,7 +95,8 @@ def recheck(run, expected, env):
 
 
 def history():
-    return shadow.workflow_runs("status=success")
+    return [run for run in shadow.workflow_runs("status=success")
+            if isinstance(run, dict) and run.get("event") == "pull_request"]
 
 
 def selection(run, tree, changed):
@@ -118,7 +126,11 @@ def select(env):
     resolved = target(run)
     _, _, _, commit, _, _, tree, main_matches, changed = resolved
     checkout(env, commit)
-    decisions, lines = selection(run, tree, changed or not main_matches)
+    if docs_eligible(run, resolved):
+        decisions = dict.fromkeys(LANES, "docs")
+        lines = [shadow.summary(lane, tree, "Docs", "pending", "docs_only", run) for lane in LANES]
+    else:
+        decisions, lines = selection(run, tree, changed or not main_matches)
     recheck(run, resolved, env)
     with open(env["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         for lane in LANES:
@@ -126,7 +138,7 @@ def select(env):
     return lines
 
 
-def jobs(run, completed):
+def jobs(run, completed, *, observe=False):
     path = f"actions/runs/{run['id']}/attempts/{run['run_attempt']}/jobs?per_page=100"
     response = shadow.api(path)
     records = response["jobs"]
@@ -136,6 +148,8 @@ def jobs(run, completed):
     expected = {SELECT, *JOB_NAMES.values()}
     if completed:
         expected.add(GATE)
+    if observe:
+        expected.update(DELIVERY)
     ids = set()
     for record in records:
         job_id = record["id"]
@@ -143,6 +157,7 @@ def jobs(run, completed):
         ids.add(job_id)
         name = record["name"]
         if name not in expected:
+            require(not observe, "unexpected_job")
             continue
         require(name not in selected, "duplicate_job")
         match(record, {"run_id": run["id"], "run_attempt": run["run_attempt"],
@@ -152,12 +167,17 @@ def jobs(run, completed):
     match(selected[SELECT], SUCCESS, "selector_failed")
     if completed:
         match(selected[GATE], SUCCESS, "gate_failed")
+    if observe:
+        for name in DELIVERY:
+            skipped(selected[name])
     return selected
 
 
-def fresh(run, lane, job, commit, base, head, tree, current):
+def fresh(run, lane, job, commit, base, head, tree, current, *, reviewed_commit=None):
     match(job, SUCCESS, "simulator_failed")
     options = {} if current is None else {"current": current}
+    if reviewed_commit is not None:
+        options["reviewed_commit"] = reviewed_commit
     for attempt in range(3 if current else 1):
         try:
             result = proof(run, lane, commit, base, head, **options)
@@ -170,10 +190,14 @@ def fresh(run, lane, job, commit, base, head, tree, current):
     return result
 
 
-def reuse(run, lane, job, decision, tree, runs):
+def skipped(job):
     match(job, {"conclusion": "skipped", "steps": []}, "simulator_not_skipped")
     runner = job["runner_id"]
     require(runner is None or type(runner) is int and runner == 0, "skipped_runner")
+
+
+def reuse(run, lane, job, decision, tree, runs):
+    skipped(job)
     run_id, attempt, job_id = map(int, decision.split("."))
     matching = [entry for entry in runs if isinstance(entry, dict) and entry.get("id") == run_id]
     require(len(matching) == 1 and run_id != run["id"], "source_missing")
@@ -185,12 +209,22 @@ def reuse(run, lane, job, decision, tree, runs):
     return verified
 
 
-def verify(run, resolved, decisions, records, env):
+def verify(run, resolved, decisions, records, env, *, reviewed_commit=None):
     _, _, _, commit, base, head, tree, main_matches, changed = resolved
     require(set(decisions) == set(LANES) and all(
-        DECISION.fullmatch(decision) for decision in decisions.values()
+        PR_DECISION.fullmatch(decision) for decision in decisions.values()
     ), "lane_decisions")
-    if any(decision != "fresh" for decision in decisions.values()):
+    docs = docs_eligible(run, resolved)
+    docs_markers = sum(decision == "docs" for decision in decisions.values())
+    require(docs_markers == (len(LANES) if docs else 0), "docs_policy")
+    if reviewed_commit is not None:
+        require(env is None and reviewed_commit == commit and changed and not main_matches
+                and run["event"] == "pull_request" and git_id(base) and git_id(head),
+                "reviewed_commit")
+        match(run, SUCCESS, "completed_run")
+    if changed:
+        require(all(decision == "fresh" for decision in decisions.values()), "source_policy")
+    if not docs and any(decision != "fresh" for decision in decisions.values()):
         require(main_matches and not changed, "source_policy")
         runs = history()
     else:
@@ -202,9 +236,14 @@ def verify(run, resolved, decisions, records, env):
         job = records[JOB_NAMES[lane]]
         decision = decisions[lane]
         result = {"job_id": job["id"]}
+        if decision == "docs":
+            skipped(job)
+            lines.append(shadow.summary(lane, tree, "Docs", "skipped", "docs_only", run, result))
+            continue
         try:
             if decision == "fresh":
-                result = fresh(run, lane, job, commit, base, head, tree, current)
+                result = fresh(run, lane, job, commit, base, head, tree, current,
+                               reviewed_commit=reviewed_commit)
                 source = None
             else:
                 source = reuse(run, lane, job, decision, tree, runs)
@@ -221,7 +260,7 @@ def verify(run, resolved, decisions, records, env):
     for source in sources:
         shadow.refresh_run(source)
     recheck(run, resolved, env)
-    require(jobs(run, completed=env is None) == records, "jobs_changed")
+    require(jobs(run, completed=env is None, observe=env is None) == records, "jobs_changed")
     return lines
 
 
@@ -231,12 +270,16 @@ def gate(env):
     checkout(env, resolved[3])
     decisions = {lane: env[f"LANE{lane}"] for lane in LANES}
     lines = verify(run, resolved, decisions, jobs(run, completed=False), env)
-    return [f"{MARKER} {lane} {decisions[lane]}" for lane in LANES] + lines
+    markers = [f"{MARKER} {lane} {decisions[lane]}" for lane in LANES]
+    return [*markers, f"{MERGE_MARKER} {resolved[3]}", *lines]
 
 
-def markers(log):
+def markers(log, commit):
     decisions = {}
+    merges = []
     for _, message in log_lines(log):
+        if message.lstrip().startswith(MERGE_MARKER):
+            merges.append(message)
         if not message.lstrip().startswith(MARKER):
             continue
         hit = MARKER_LINE.fullmatch(message)
@@ -244,6 +287,8 @@ def markers(log):
         decisions[hit[1]] = hit[2]
     require(set(decisions) == set(LANES) and log.count(MARKER.encode()) == len(LANES),
             "missing_or_malformed_marker")
+    require(merges == [f"{MERGE_MARKER} {commit}"] and log.count(MERGE_MARKER.encode()) == 1,
+            "missing_or_malformed_merge_marker")
     return decisions
 
 
@@ -251,10 +296,16 @@ def observe(run):
     try:
         match(run, SUCCESS, "completed_run")
         resolved = target(run)
-        require(resolved[-2], "protected_policy")
-        records = jobs(run, completed=True)
+        reviewed_commit = None
+        if resolved[-1]:
+            with _without_tokens():
+                protected = evidence._object_id(evidence._git("rev-parse", "HEAD"))
+            require(protected == resolved[0], "protected_checkout")
+            reviewed_commit = resolved[3]
+        records = jobs(run, completed=True, observe=True)
         log = _download(f"actions/jobs/{records[GATE]['id']}/logs", 8 * MIB)
-        return verify(run, resolved, markers(log), records, env=None)
+        decisions = markers(log, resolved[3])
+        return verify(run, resolved, decisions, records, env=None, reviewed_commit=reviewed_commit)
     except shadow.DATA_ERRORS:
         raise ValueError("gate_observation_rejected") from None
 
@@ -275,7 +326,8 @@ def main():
     try:
         if "GITHUB_STEP_SUMMARY" in env:
             with open(env["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as output:
-                output.write("\n".join(line for line in lines if not line.startswith(MARKER)) + "\n")
+                summary = [line for line in lines if not line.startswith((MARKER, MERGE_MARKER))]
+                output.write("\n".join(summary) + "\n")
     except OSError:
         status, lines = 1, ["- Reject | summary_unavailable"]
     print("\n".join(lines))

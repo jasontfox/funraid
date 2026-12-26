@@ -198,10 +198,44 @@ def same_policy(left, right):
     return normalized is not None and normalized == _normalized_project(right_blob)
 
 
-def identity(commit):
+def docs_only(base, commit):
+    """Recognize a nonempty raw diff limited to regular prose Markdown files."""
+    if any(not _matches(OBJECT_ID, value) for value in (base, commit)):
+        raise ValueError("Expected full lowercase Git object IDs")
+    diff = _git("diff-tree", "-r", "--raw", "--no-commit-id", "--no-abbrev", "-z",
+                "--no-renames", "--no-ext-diff", "--no-textconv", "--ignore-submodules=none",
+                base, commit, "--")
+    records = diff.split(b"\0")
+    if records[-1] != b"" or len(records) < 3 or len(records) % 2 == 0:
+        return False
+    for metadata, path in zip(records[0:-1:2], records[1:-1:2]):
+        if path not in (b"README.md", b"CONTRIBUTING.md") and not re.fullmatch(
+            rb"docs/designs/[a-z0-9][a-z0-9-]*[.]md", path
+        ):
+            return False
+        record = re.fullmatch(rb":([0-7]{6}) ([0-7]{6}) ([0-9a-f]{40}) ([0-9a-f]{40}) ([ADM])",
+                              metadata)
+        if record is None:
+            return False
+        old_mode, new_mode, old_blob, new_blob, status = record.groups()
+        modes = {b"A": (b"000000", b"100644"), b"D": (b"100644", b"000000"),
+                 b"M": (b"100644", b"100644")}
+        if (old_mode, new_mode) != modes[status]:
+            return False
+        empty_blob = b"0" * 40
+        if (old_blob == empty_blob) != (status == b"A") or (
+            (new_blob == empty_blob) != (status == b"D")
+        ):
+            return False
+    return True
+
+
+def identity(commit, *, reviewed_commit=None):
     """Compute the tested identity and require the trusted checkout's policy."""
     if not _matches(OBJECT_ID, commit):
         raise ValueError("Expected a full lowercase Git commit ID")
+    if reviewed_commit is not None and reviewed_commit != commit:
+        raise ValueError("Reviewed commit differs from the tested commit")
     if _git("cat-file", "-t", commit) != b"commit\n":
         raise ValueError("Expected a Git commit object")
 
@@ -209,7 +243,7 @@ def identity(commit):
     tree = _object_id(_git("rev-parse", f"{commit}^{{tree}}"))
     policy = _tree_digest(commit, POLICY_PATHS)
     fixtures = _tree_digest(commit, ("FunraidTests",))
-    if commit != trusted and (
+    if reviewed_commit is None and commit != trusted and (
         not same_policy(commit, trusted)
         or fixtures != _tree_digest(trusted, ("FunraidTests",))
     ):
@@ -255,7 +289,7 @@ def _validate_suite(suite, name, ids):
         raise ValueError("Invalid case result digest")
 
 
-def validate(manifest, lane, commit):
+def validate(manifest, lane, commit, *, reviewed_commit=None):
     """Require a complete manifest for the specified lane and tested commit."""
     if type(lane) is not str or lane not in WORKFLOWS:
         raise ValueError("Unknown simulator lane")
@@ -277,7 +311,7 @@ def validate(manifest, lane, commit):
     for field in ("run_id", "attempt"):
         if type(manifest[field]) is not int or manifest[field] < 1:
             raise ValueError("Invalid run or attempt")
-    for field, value in identity(commit).items():
+    for field, value in identity(commit, reviewed_commit=reviewed_commit).items():
         if manifest[field] != value:
             raise ValueError("Manifest Git identity differs from the tested commit")
 
