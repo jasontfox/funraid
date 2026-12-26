@@ -24,10 +24,10 @@ def dispatch(run_id=123, attempt=2):
     repo = {"id": 1485204703, "full_name": "jasontfox/funraid",
             "owner": {"id": 4161622, "login": "jasontfox"}}
     return {**verifier.SUCCESS, "id": run_id, "run_attempt": attempt, "head_sha": HEAD,
-            "head_branch": "develop", "event": "workflow_dispatch", "workflow_id": 456963401,
-            "path": ".github/workflows/internal-testflight.yml", "actor": {"login": "jasontfox"},
-            "triggering_actor": {"login": "jasontfox"}, "repository": repo, "head_repository": repo,
-            "created_at": time_at(0), "updated_at": time_at(300), "run_number": 34}
+            "head_branch": "main", "event": "workflow_dispatch", "workflow_id": 456963401,
+            "path": ".github/workflows/internal-testflight.yml", "actor": {"login": "jasontfox", "id": 4161622},
+            "triggering_actor": {"login": "jasontfox", "id": 4161622}, "repository": repo, "head_repository": repo,
+            "created_at": time_at(0), "updated_at": time_at(300), "run_number": 80}
 
 
 class InputsTests(unittest.TestCase):
@@ -96,15 +96,27 @@ class TargetTests(unittest.TestCase):
                    "GITHUB_WORKFLOW_SHA": commit, "GITHUB_SHA": commit}
             supplied = {"commit": commit, "version": "0.25.1", "source_run": ""}
             run = {**dispatch(), "head_sha": commit}
-            tips = {"main": main, "develop": commit}
             with patch.object(delivery.evidence, "ROOT", root), \
-                    patch.object(delivery.shadow, "branch_tip", side_effect=tips.__getitem__), \
-                    patch.object(delivery.acquisition, "fetch", return_value=main), \
+                    patch.object(delivery.shadow, "branch_tip", return_value=commit) as tip, \
                     patch.object(delivery.acquisition, "api", side_effect=api.__getitem__):
                 actual_main, identity = delivery.target(run, supplied, env)
                 self.assertEqual((actual_main, identity["tag_object"], identity["tree"]),
-                                 (main, tag, git("rev-parse", "HEAD^{tree}")))
+                                 (commit, tag, git("rev-parse", "HEAD^{tree}")))
                 self.assertEqual(identity["notes_sha256"], hashlib.sha256(notes.encode()).hexdigest())
+                for changes in [
+                    {"GITHUB_REF": "refs/heads/develop"},
+                    {"GITHUB_REF_PROTECTED": "false"},
+                    {"GITHUB_WORKFLOW_REF": env["GITHUB_WORKFLOW_REF"].replace("/main", "/develop")},
+                    {"GITHUB_WORKFLOW_SHA": main},
+                ]:
+                    with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, "dispatch_ref"):
+                        delivery.target(run, supplied, {**env, **changes})
+                with patch.dict(run, head_branch="develop"), self.assertRaisesRegex(ValueError, "dispatch_run"):
+                    delivery.target(run, supplied, env)
+                tip.return_value = main
+                with self.assertRaisesRegex(ValueError, "main_tip"):
+                    delivery.target(run, supplied, env)
+                tip.return_value = commit
                 with patch.dict(reference["object"], type="commit", sha=commit):
                     with self.assertRaisesRegex(ValueError, "annotated_tag"):
                         delivery.target(run, supplied, env)
@@ -258,13 +270,13 @@ class RehearsalArchiveTests(unittest.TestCase):
                 **{key.upper(): value for key, value in supplied.items()},
                 "GITHUB_EVENT_PATH": str(event), "GITHUB_OUTPUT": str(directory / "output"),
                 "RUNNER_TEMP": str(directory), "GITHUB_RUN_ID": str(run["id"]),
-                "GITHUB_RUN_ATTEMPT": str(run["run_attempt"]), "GITHUB_RUN_NUMBER": "34",
+                "GITHUB_RUN_ATTEMPT": str(run["run_attempt"]), "GITHUB_RUN_NUMBER": "80",
                 "GITHUB_EVENT_NAME": delivery.DISPATCH, "GITHUB_REPOSITORY": delivery.shadow.REPOSITORY,
                 "UPLOAD_ENABLED": "true",
             }
 
         with TemporaryDirectory() as temporary, \
-                patch.object(delivery, "target", return_value=(BASE, IDENTITY)), \
+                patch.object(delivery, "target", return_value=(HEAD, IDENTITY)), \
                 patch.object(delivery.shadow, "api", side_effect=api), \
                 patch.object(delivery.acquisition, "api", side_effect=api), \
                 patch.object(delivery.acquisition, "_download", side_effect=download), \
@@ -293,14 +305,18 @@ class RehearsalArchiveTests(unittest.TestCase):
             live_env.update(LANE26="123.2.501", LANE27="123.2.502")
             delivery.execute("gate", live_env)
             lines = delivery.execute("guard", live_env)
-            self.assertIn("build 1034", lines[-1])
+            self.assertIn("build 1080", lines[-1])
+            self.assertEqual(delivery.execute("confirm", live_env),
+                             ["- Verified delivery target for TestFlight confirmation"])
+            with self.assertRaisesRegex(ValueError, "confirmation_mode"):
+                delivery.execute("confirm", env_for(directory, live, "true", ""))
 
 
 class DeliveryProofTests(unittest.TestCase):
     def setUp(self):
         self.dry = dispatch()
         self.live = {**dispatch(124), "created_at": time_at(400)}
-        self.prior = {**dispatch(71, 1), "event": "push", "created_at": time_at(-600),
+        self.prior = {**dispatch(71, 1), "event": "pull_request", "head_branch": "feature/source", "created_at": time_at(-600),
                       "updated_at": time_at(-1)}
         self.request = {"dry_run_id": "123", "source_run": ""}
         self.record = {**delivery.record_fields(self.dry, IDENTITY),
@@ -345,6 +361,10 @@ class DeliveryProofTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     self.verify()
 
+    def test_rejects_historical_rehearsal_from_develop(self):
+        with patch.dict(self.dry, head_branch="develop"), self.assertRaisesRegex(ValueError, "dispatch_run"):
+            self.verify()
+
     def test_rejects_changed_attempt_or_executed_reused_lane(self):
         with patch.dict(self.dry, run_attempt=3):
             with self.assertRaises(ValueError):
@@ -369,12 +389,12 @@ class DeliveryProofTests(unittest.TestCase):
 
     def test_guard_requires_live_switch_build_floor_and_successful_gate(self):
         request = {"dry_run": "false"}
-        env = {"UPLOAD_ENABLED": "true", "GITHUB_RUN_NUMBER": "34",
+        env = {"UPLOAD_ENABLED": "true", "GITHUB_RUN_NUMBER": "80",
                "LANE26": self.record["lane26"], "LANE27": self.record["lane27"]}
         decisions = {"26": env["LANE26"], "27": env["LANE27"]}
         with patch.object(delivery, "inputs", return_value=request), \
                 patch.object(delivery.gate, "active", return_value=self.live), \
-                patch.object(delivery, "target", return_value=(BASE, IDENTITY)), \
+                patch.object(delivery, "target", return_value=(HEAD, IDENTITY)), \
                 patch.object(delivery.gate, "jobs", side_effect=ValueError("gate_failed")) as jobs, \
                 patch.object(delivery, "rehearsal", return_value=(decisions, {})):
             with self.assertRaisesRegex(ValueError, "gate_failed"):
@@ -382,9 +402,10 @@ class DeliveryProofTests(unittest.TestCase):
             jobs.assert_called_once_with(self.live, completed=True)
             with self.assertRaisesRegex(ValueError, "upload_disabled"):
                 delivery.execute("guard", {**env, "UPLOAD_ENABLED": "false"})
-            with patch.dict(self.live, run_number=33):
-                with self.assertRaisesRegex(ValueError, "build_floor"):
-                    delivery.execute("guard", {**env, "GITHUB_RUN_NUMBER": "33"})
+            for run_number in (34, 79):
+                with self.subTest(run_number=run_number), patch.dict(self.live, run_number=run_number):
+                    with self.assertRaisesRegex(ValueError, "build_floor"):
+                        delivery.execute("guard", {**env, "GITHUB_RUN_NUMBER": str(run_number)})
             with patch.dict(request, dry_run="true"):
                 with self.assertRaisesRegex(ValueError, "upload_disabled"):
                     delivery.execute("guard", env)

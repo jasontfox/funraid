@@ -23,8 +23,10 @@ RUN = 1000
 PRIOR = 999
 RUNS = f"actions/workflows/{WORKFLOW_ID}/runs?per_page=100&event=workflow_dispatch&head_sha={SHA}"
 ENV = {
-    "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF": "refs/heads/develop",
+    "GITHUB_REPOSITORY": REPOSITORY, "GITHUB_REF": "refs/heads/main",
     "GITHUB_EVENT_NAME": "workflow_dispatch", "GITHUB_SHA": SHA,
+    "GITHUB_REF_PROTECTED": "true", "GITHUB_WORKFLOW_SHA": SHA,
+    "GITHUB_WORKFLOW_REF": f"{REPOSITORY}/{WORKFLOW_PATH}@refs/heads/main",
     "GITHUB_RUN_ID": str(RUN), "GITHUB_RUN_ATTEMPT": "1",
 }
 SKIPPED_UPLOAD_STEP = {"name": history.UPLOAD_STEP, "status": "completed", "conclusion": "skipped"}
@@ -35,7 +37,7 @@ def run(identifier, latest=1, **fields):
     repository = {"id": REPOSITORY_ID, "full_name": REPOSITORY}
     current = identifier == RUN
     return {
-        "id": identifier, "run_attempt": latest, "head_sha": SHA, "head_branch": "develop",
+        "id": identifier, "run_attempt": latest, "head_sha": SHA, "head_branch": "main",
         "workflow_id": WORKFLOW_ID, "path": WORKFLOW_PATH, "event": "workflow_dispatch",
         "repository": repository, "head_repository": repository,
         "status": "in_progress" if current else "completed",
@@ -63,9 +65,10 @@ class HistoryTests(unittest.TestCase):
         self.responses = {}
         self.requests = []
         self.put_runs(run(RUN))
-        mocked = patch.object(history, "api", side_effect=self.respond)
-        mocked.start()
-        self.addCleanup(mocked.stop)
+        for mocked in (patch.object(history, "api", side_effect=self.respond),
+                       patch.object(history, "branch_tip", return_value=SHA)):
+            mocked.start()
+            self.addCleanup(mocked.stop)
 
     def respond(self, path):
         self.requests.append(path)
@@ -107,6 +110,19 @@ class HistoryTests(unittest.TestCase):
         self.check(attempt=3)
         self.assertEqual(self.requests, [RUNS, *paths, RUNS])
 
+    def test_refuses_wrong_ref_and_workflow_revision(self):
+        for changes, error in [
+            ({"GITHUB_REF": "refs/heads/develop"}, "history_environment"),
+            ({"GITHUB_WORKFLOW_SHA": "b" * 40}, "history_workflow_revision"),
+        ]:
+            with self.subTest(changes=changes), self.assertRaisesRegex(ValueError, error):
+                history.check_history({**ENV, **changes})
+
+    def test_refuses_main_tip_movement(self):
+        with patch.object(history, "branch_tip", side_effect=[SHA, "b" * 40]):
+            with self.assertRaisesRegex(ValueError, "history_main_tip"):
+                self.check()
+
     def test_refuses_simultaneous_requests(self):
         for status in ("queued", "waiting", "requested", "in_progress", "pending"):
             with self.subTest(status=status):
@@ -123,6 +139,7 @@ class HistoryTests(unittest.TestCase):
             ([run(RUN), run(RUN)], {}),
             ([run(RUN), run(PRIOR, latest=True)], {}),
             ([run(RUN), run(PRIOR, head_sha="b" * 40)], {}),
+            ([run(RUN), run(PRIOR, head_branch="develop")], {}),
         ]:
             with self.subTest(records=records, metadata=metadata):
                 self.put_runs(*records, **metadata)

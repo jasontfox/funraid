@@ -24,8 +24,8 @@ import re
 import sys
 
 run_number = os.environ.get("GITHUB_RUN_NUMBER", "")
-if not re.fullmatch(r"[1-9][0-9]{0,18}", run_number) or int(run_number) + 1000 <= 1033:
-    sys.exit("::error::The intended build must exceed the accepted build floor of 1033.")
+if not re.fullmatch(r"[1-9][0-9]{0,18}", run_number) or int(run_number) + 1000 <= 1079:
+    sys.exit("::error::The intended build must exceed the accepted build floor of 1079.")
 print(int(run_number) + 1000)
 PY
 }
