@@ -6,11 +6,13 @@
 
 ## Goals and non-goals
 
+Require owner authorization for the step 7 source publication and dry rehearsal before any release write. The owner directed us to proceed to step 7 after the four trial branches were removed. This covers the following source publication and rehearsal only.
+
 Publish the annotated v0.25.2 tag and GitHub source release from protected main commit `17aa9f9f1d41e1300655d497b06bce2b7fa457e5`. Keep this operational record on a separate branch to preserve the reviewed tree. Do not merge it during the rehearsal. Do not change the upload switch, environment, credentials, branches used for delivery or prior releases. No signing or Apple calls.
 
 ## Proposed architecture
 
-Use the [existing delivery workflow](../internal-testflight.md). Compare the main tree to the [PR run](https://github.com/jasontfox/funraid/actions/runs/51985185019/attempts/6), require two 0.25.2 marketing versions and compare the notes with the reviewed What to Test paragraph. Revalidate both original simulator jobs and the iOS 26 screenshots before publication. Keep the testflight environment restricted to protected develop at c6b1369.
+Use the [existing delivery workflow](../internal-testflight.md). Compare the main tree to the [PR run](https://github.com/jasontfox/funraid/actions/runs/51985185019/attempts/6), require two 0.25.2 marketing versions and compare the notes with the reviewed What to Test paragraph. Revalidate both original simulator jobs and the iOS 26 screenshots before publication. This preflight catches expired evidence before creating an immutable tag. The workflow repeats verification at dispatch to catch intervening changes. Keep the testflight environment restricted to protected develop at c6b1369.
 
 After confirming the tag points directly to main and the public release notes match the tagged file, dispatch Internal TestFlight once on main as jasontfox. Supply the full commit, version 0.25.2, source_run 51985185019, dry_run true and an empty dry_run_id. Verify the selector and gate, the rehearsal artifact and the two original job references. Require zero runners and steps for both simulator jobs, upload and confirmation. Record the earliest expiry among the rehearsal and source evidence.
 
