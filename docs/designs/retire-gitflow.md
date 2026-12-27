@@ -13,3 +13,12 @@ Retire the release branch naming exception for documentation changes. Apply the 
 ## Acceptance and recovery
 
 Challenge obsolete proofs, missing controls, unrelated refs and old reruns offline. Verify both fresh simulator lanes and required status at the acknowledged head before a merge commit. Confirm main-only signing again after merge. Inventory all refs and worktrees before cleanup. Keep uncertain, checked-out and unique work. Delete only verified merged, unused tips with an exact lease. A moved tip stops deletion. Revert regressions through a protected PR and retain signing restrictions.
+
+Before and after merge read the testflight environment and all deployment policies. Require custom branch mode with exactly one branch main, excluding develop and all tags. Stop on drift. Record each local and remote ref disposition. Preserve detached, dirty, checked-out, unmerged and open PR work including dependent branches. Recheck surviving history and local and remote absence after each deletion.
+
+## Detailed Implementation Plan
+
+1. Modify .github/scripts/evidence.py, verify_evidence.py and shadow_proof.py to allow only PRs and protected main workflow dispatch in both lanes. Reject push even when reading earlier artifacts. Retain PR checkout and exact parent validation, current job identity and reviewed policy behavior. Modify .github/scripts/ci_gate.py to remove only the release prefix exception from docs_eligible.
+2. In parallel, modify the test_evidence_current.py, test_evidence_shadow_proof.py, test_evidence_verifier.py and test_evidence_gate.py fixtures in .github/scripts as needed. Move positive push scenarios to valid current events. Preserve all negative checks and explicitly challenge legacy events and release-prefixed docs. A separate worker audits local and remote tips, PR dependencies and active worktrees and simulates advanced tips, squash and unmerged cases in isolation.
+3. Run the full offline evidence suite and inspect policy diff. Submit one owner PR with the exact head acknowledgement. Verify both fresh simulator jobs, publisher and required status for that head. Use a merge commit with the same head and current base. Fetch, verify ancestry, tree and effective environment. Recheck dependencies and delete only unused merged refs with lease guards. Record surviving history and exceptions in the local theme. No delivery dispatch.
+
