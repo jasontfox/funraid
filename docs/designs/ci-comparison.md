@@ -1,6 +1,6 @@
 # CI reliability and cost comparison
 
-The ordinary trunk sample has **0 of 6 PRs**. [The cutover record](ci-cutover-results.md) covers 0.25.2 and PR 134 as migration observations and PR 135 as documentation. Keep the assessment open and retain protected main, exact-tree proof and separate authorization for live delivery. Follow the [observation design](ci-observations.md) and [theme](../themes/ci-and-release-delivery.md).
+The December 27, 2026 UTC snapshot through PR 135 has **0 of 6 ordinary trunk PRs**. [The cutover record](ci-cutover-results.md) covers 0.25.2 and PR 134 as migration observations and PR 135 as documentation. Keep the assessment open and retain protected main, exact-tree proof and separate authorization for live delivery. Follow the [observation design](ci-observations.md).
 
 ## Historical reference
 
