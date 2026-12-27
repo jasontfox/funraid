@@ -127,6 +127,7 @@ def verify_run_metadata(run, lane, commit, *, current=None):
         "workflow_id": WORKFLOW_IDS[lane],
         "path": evidence.WORKFLOWS[lane],
     }, "unexpected workflow run")
+    require(run["event"] in evidence.EVENTS[lane], "unexpected workflow event")
     require(positive(run["id"]) and positive(run["run_attempt"]), "invalid run identity")
     if current is None:
         match(run, SUCCESS, "unexpected workflow run")
@@ -151,11 +152,9 @@ def verify_run(run, lane, commit, base, head, *, current=None):
         match(run, {"head_sha": head}, "unexpected PR head")
         require(merge_parents(commit) == [commit, base, head], "unexpected PR merge parents")
     else:
-        require(run["event"] in ("push", "workflow_dispatch"), "unexpected workflow event")
         require(git_id(commit), "invalid branch SHA")
         require(base is None and head is None, "PR parents supplied for a non-PR event")
-        branch = "main" if run["event"] == "workflow_dispatch" else "develop"
-        match(run, {"head_branch": branch, "head_sha": commit}, "unexpected branch SHA")
+        match(run, {"head_branch": "main", "head_sha": commit}, "unexpected branch SHA")
 
 
 def verify_reviewed_run(run, commit, base, head, current, reviewed_commit):

@@ -151,14 +151,10 @@ def _proof(run, lane, commit, base, head, directory, *, current=None, reviewed_c
     for field in ("actor", "triggering_actor"):
         match(run[field], {"login": "jasontfox"}, "unexpected workflow actor")
     require(verifier.git_id(run["head_sha"]), "invalid run head")
-    is_pr = run["event"] == "pull_request"
     if reviewed_commit is not None:
         verifier.verify_reviewed_run(run, commit, base, head, current, reviewed_commit)
     if reviewed_commit is not None or run["event"] == "workflow_dispatch":
         verifier.verify_run(run, lane, commit, base, head, current=current)
-    else:
-        require(is_pr or (run["event"] == "push" and run["head_branch"] == "develop"),
-                "unexpected run event")
 
     _save_json(directory / "run.json", run)
     jobs = _records(directory, f"{endpoint}/attempts/{attempt}/jobs?per_page=100", "jobs")
@@ -170,11 +166,11 @@ def _proof(run, lane, commit, base, head, directory, *, current=None, reviewed_c
     historical = commit is None
     if historical:
         require(base is None and head is None, "incomplete proof identity")
-        commit = _checkout(log, steps[verifier.CHECKOUT]) if is_pr else fetch(run["head_sha"])
+        commit = _checkout(log, steps[verifier.CHECKOUT])
     with _without_tokens():
         tree = evidence.identity(commit, reviewed_commit=reviewed_commit)["tree"]
     require(verifier.git_id(tree), "invalid tested tree")
-    if historical and is_pr:
+    if historical:
         base, head = _historical_pr(run, commit, tree)
 
     artifacts = _records(directory, f"{endpoint}/artifacts?per_page=100", "artifacts")

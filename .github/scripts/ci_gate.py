@@ -68,8 +68,7 @@ def target(run):
 
 def docs_eligible(run, resolved):
     _, _, _, commit, base, _, _, main_matches, changed = resolved
-    if (run["event"] != "pull_request" or run["head_branch"].startswith("release/")
-            or changed or not main_matches):
+    if run["event"] != "pull_request" or changed or not main_matches:
         return False
     with _without_tokens():
         return evidence.docs_only(base, commit)
