@@ -34,3 +34,15 @@ On drift or uncertain submission stop, pause and reconcile before any retry. Rep
 4. Reconcile again. Record intended build from 1000 plus the next workflow run number before dispatch. The same operator enables the switch and changes only dry_run to false and dry_run_id to the verified receipt run. Observe one dispatch, never retry on ambiguous acknowledgment. Verify counter and archive checks including internal-only export and cleanup. Reconcile Apple identity and note or group failures separately. No new uploads on uncertainty.
 5. Modify docs/designs/signing-transfer.md with sanitized release evidence and docs/themes/ci-and-release-delivery.md with local progress. Verify exact protected tips, environment and completed jobs. Only after confirmed availability may retirement start.
 
+
+## Cutover evidence
+
+The owner authorized live delivery of 0.25.2 after the second rehearsal. The prior [Apple readback](https://github.com/jasontfox/funraid/actions/runs/51982831251) verified 0.25.1 (1079). Review of 79 attempts and 17 deployments found one actual upload for that build and no unresolved submissions. The retry carried forward the upload job. This reconciliation relies on the confirmed exclusive signing path.
+
+The sole writer was jasontfox. Main, develop and version protections remained active without bypass. Actions defaulted to read with PR approvals disabled. No environment variable overrode the repository switch. After pausing, no outstanding jobs remained. The five policy readbacks matched the planned sequence. The previous develop rule 71301945 and temporary policy 72823209 were removed. Only main policy 72823212 remained with uploads off. The temporary creation restriction was removed. All 178 tests and six additional offline challenges passed.
+
+[PR 129](https://github.com/jasontfox/funraid/pull/129) head 81533c5e1eec180a4227e933e97c3a8a5dd9c4a7 landed on base e9479997179428c84506eec19b1ecda79d3e044f as 17aa9f9f1d41e1300655d497b06bce2b7fa457e5. [Release 499099010](https://github.com/jasontfox/funraid/releases/tag/v0.25.2) uses annotated tag 3dbb75dac419a290679aa8b30ffe07b5f97ecb6b and notes SHA-256 7ff689142f9fd96e39e4734bda304363a57cd1850b5a4a95f3c7ca7751a9e583.
+
+[Original attempt 6](https://github.com/jasontfox/funraid/actions/runs/51985185019/attempts/6) jobs 160771592429 and 160771592450 tested 410f43c72598718dedc17f89c98612b9937912e4. Its tree eaa441daa36389c476005efd102155f6c7692b4a matches landed main. Both lanes passed 221 full tests. iOS 26 also passed 50 targeted tests with both screenshots verified. Earliest expiry is January 2, 2027 at 2:47:12 PM EST.
+
+[Second rehearsal](https://github.com/jasontfox/funraid/actions/runs/52079307672/attempts/1) succeeded with uploads disabled. Only selection and gate ran. Both simulator and credential job pairs skipped without runners. No deployment occurred. Artifact 17963093578 has SHA-256 48624adb015f790f99f2083230618761c2235ab5bd72807f72907865c981a4a9. The next intended workflow number is 100 for build 1100.
