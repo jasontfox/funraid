@@ -30,3 +30,11 @@ At six, report descriptive results only. Any safety violation requires immediate
 ## Evidence contract
 
 The 0.25.2 cutover and PR 134 are migration observations. PR 135 is documentation. None fills an ordinary slot. The historical dual-lane comparison has three deliveries out of six. Count first-attempt successes for both required lanes together and live runs separately. Count reuse hits per lane with an eligible, authenticated original proof on the exact tree under matching policy. Record unavailable or uncertain eligibility separately. A green protected status without the current PR identity and required lane evidence or a valid documentation exemption is a false approval. See [PR evidence](../../CONTRIBUTING.md#pr-evidence) and [delivery checks](../internal-testflight.md#rehearse-and-deliver). Availability requires valid processing, exact notes and intended group readback on the same Apple build.
+
+## Alternatives considered
+
+An additional reporting workflow could collect timestamps automatically but would add queue activity and policy maintenance. A release-only sample would omit abandoned work. Use existing read-only records and keep both PR and delivery views.
+
+## Risks and mitigations
+
+Evidence expires. Capture sanitized timestamps and digests promptly. Treat missing records as gaps. Small cohorts, different app changes and hosted runner contention limit comparisons. Publish distributions and avoid attributing a change to any single cause.
