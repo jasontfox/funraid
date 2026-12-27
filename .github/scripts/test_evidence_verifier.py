@@ -43,9 +43,10 @@ def zip_bytes(entries, compression=zipfile.ZIP_STORED):
 
 
 class Fixture:
-    def __init__(self, directory, lane="26", event="pull_request"):
+    def __init__(self, directory, lane="26", event="pull_request", attempt=ATTEMPT):
         self.directory = directory
         self.lane = lane
+        self.attempt = attempt
         self.commit = subprocess.check_output(
             ["git", "rev-parse", "HEAD"], cwd=evidence.ROOT, text=True,
         ).strip()
@@ -54,7 +55,7 @@ class Fixture:
         branch = {"pull_request": "feature/ci-evidence", "workflow_dispatch": "main",
                   "push": "develop"}[event]
         self.run = {
-            **verifier.SUCCESS, "id": RUN, "run_attempt": ATTEMPT,
+            **verifier.SUCCESS, "id": RUN, "run_attempt": attempt,
             "workflow_id": verifier.WORKFLOW_IDS[lane], "path": evidence.WORKFLOWS[lane],
             "repository": {"id": 1485204703, "owner": {"id": 4161622}},
             "head_repository": {"id": 1485204703},
@@ -67,7 +68,7 @@ class Fixture:
             "started_at": time_at(index * 30), "completed_at": time_at(index * 30 + 29),
         } for index, step in enumerate(verifier.step_names(lane))]
         self.job = {
-            **verifier.SUCCESS, "id": 234, "run_id": RUN, "run_attempt": ATTEMPT,
+            **verifier.SUCCESS, "id": 234, "run_id": RUN, "run_attempt": attempt,
             "head_sha": self.head, "name": verifier.JOB_NAMES[lane],
             "labels": [verifier.RUNNER_LABELS[lane]], "runner_group_name": "GitHub Actions",
             "runner_id": 1000000001, "started_at": time_at(0), "completed_at": time_at(300),
@@ -81,7 +82,7 @@ class Fixture:
         self.manifest = {
             **evidence.identity(self.commit), "lane": lane, "schema": 1,
             "repository": "jasontfox/funraid", "workflow": evidence.WORKFLOWS[lane],
-            "event": event, "run_id": RUN, "attempt": ATTEMPT, "job": evidence.JOB_KEYS[lane],
+            "event": event, "run_id": RUN, "attempt": attempt, "job": evidence.JOB_KEYS[lane],
             "scheme": "Funraid", "configuration": "Debug",
             "environment": dict(evidence.ENVIRONMENTS[lane]), "suites": {}, "images": {},
         }
@@ -93,7 +94,7 @@ class Fixture:
                 "cases": results, "result_sha256": evidence.cases_digest(results),
                 "seconds": math.fsum(case["seconds"] for case in results),
             }
-        self.evidence_name = f"simulator-{lane}-{ATTEMPT}"
+        self.evidence_name = f"simulator-{lane}-{attempt}"
         self.set_manifest()
         if lane == "26":
             self.manifest["images"] = {name: hashlib.sha256(data).hexdigest()
@@ -107,7 +108,7 @@ class Fixture:
     def set_archive(self, kind, data):
         is_evidence = kind == "evidence"
         step = verifier.UPLOAD_EVIDENCE if is_evidence else verifier.UPLOAD_IMAGES
-        name = self.evidence_name if is_evidence else f"ios-26-action-buttons-{ATTEMPT}"
+        name = self.evidence_name if is_evidence else f"ios-26-action-buttons-{self.attempt}"
         artifact_id = 345 if is_evidence else 456
         seconds = verifier.step_names(self.lane).index(step) * 30 + 10
         digest = hashlib.sha256(data).hexdigest()
@@ -162,12 +163,21 @@ class VerifierTests(unittest.TestCase):
 
     def test_complete_records_for_each_lane_and_event(self):
         for lane, event in [("26", "pull_request"), ("26", "workflow_dispatch"),
-                            ("27", "pull_request"),
-                            ("27", "push"), ("27", "workflow_dispatch")]:
+                            ("27", "pull_request"), ("27", "workflow_dispatch")]:
             with self.subTest(lane=lane, event=event):
                 fixture = Fixture(self.directory, lane, event)
                 fixture.write()
                 self.assertEqual(fixture.verify(), (RUN, ATTEMPT))
+
+    def test_rejects_historical_develop_push_on_first_attempt_and_rerun(self):
+        for lane in ("26", "27"):
+            for attempt in (1, 2):
+                with self.subTest(lane=lane, attempt=attempt), self.assertRaisesRegex(
+                    ValueError, "unexpected workflow event"
+                ):
+                    fixture = Fixture(self.directory, lane, "push", attempt)
+                    fixture.write()
+                    fixture.verify()
 
     def test_reviewed_proof_accepts_only_the_exact_completed_pr_commit(self):
         fixture = self.fixture
@@ -374,7 +384,7 @@ class VerifierTests(unittest.TestCase):
                     self.fixture.verify()
 
     def test_cli_failure_does_not_disclose_malformed_input(self):
-        fixture = Fixture(self.directory, "27", "push")
+        fixture = Fixture(self.directory, "27", "workflow_dispatch")
         fixture.write()
         (self.directory / "run.json").write_text("private malformed metadata")
         with patch("sys.argv", ["verify_evidence.py", "27", fixture.commit, str(self.directory)]):

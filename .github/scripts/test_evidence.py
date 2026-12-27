@@ -91,13 +91,21 @@ class EvidenceTests(unittest.TestCase):
                 evidence.identity(self.commit, reviewed_commit="0" * 40)
 
     def test_valid_lanes(self):
-        for lane, event in (("26", "pull_request"), ("26", "push"), ("26", "workflow_dispatch"),
-                            ("27", "pull_request"),
-                            ("27", "push"), ("27", "workflow_dispatch")):
+        for lane, event in (("26", "pull_request"), ("26", "workflow_dispatch"),
+                            ("27", "pull_request"), ("27", "workflow_dispatch")):
             with self.subTest(lane=lane, event=event):
                 manifest = manifest_for(lane, self.identity)
                 manifest["event"] = event
                 evidence.validate(manifest, lane, self.commit)
+
+    def test_rejects_push_manifests_on_first_attempt_and_rerun(self):
+        for lane in ("26", "27"):
+            for attempt in (1, 2):
+                with self.subTest(lane=lane, attempt=attempt):
+                    manifest = manifest_for(lane, self.identity)
+                    manifest.update(event="push", attempt=attempt)
+                    with self.assertRaisesRegex(ValueError, "Invalid manifest metadata"):
+                        evidence.validate(manifest, lane, self.commit)
 
     def test_docs_diff_uses_paths_and_both_file_modes(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(evidence, "ROOT", Path(directory)):

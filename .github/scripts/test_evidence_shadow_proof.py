@@ -66,8 +66,8 @@ class ProofFixture:
         self.directory = Path(temp.name)
         self.verify = verifier.verify
 
-    def prepare(self, lane="26", event="pull_request"):
-        fixture = self.fixture = Fixture(self.directory, lane, event)
+    def prepare(self, lane="26", event="pull_request", attempt=ATTEMPT):
+        fixture = self.fixture = Fixture(self.directory, lane, event, attempt)
         self.job_id = fixture.job["id"]
         fixture.run["pull_requests"] = [{"number": 99}] if fixture.is_pr else []
         repository = fixture.run["repository"]
@@ -94,7 +94,7 @@ class ProofFixture:
         endpoint = url.path
         if endpoint == f"actions/runs/{RUN}":
             return self.run_after
-        if endpoint == f"actions/runs/{RUN}/attempts/{ATTEMPT}/jobs":
+        if endpoint == f"actions/runs/{RUN}/attempts/{fixture.attempt}/jobs":
             jobs = [fixture.job, *self.extra_jobs]
             return {"total_count": len(jobs), "jobs": jobs}
         if endpoint == f"actions/runs/{RUN}/artifacts":
@@ -170,6 +170,17 @@ class ProofTests(ProofFixture, unittest.TestCase):
             ("actions/artifacts/456/zip", 8 * verifier.MIB),
         ])
 
+    def test_rejects_historical_develop_push_on_first_attempt_and_rerun(self):
+        for lane in ("26", "27"):
+            for attempt in (1, 2):
+                fixture = self.prepare(lane, "push", attempt)
+                for inputs in ({}, {"commit": fixture.commit}):
+                    with self.subTest(lane=lane, attempt=attempt, inputs=inputs):
+                        with self.assertRaises(ValueError):
+                            self.collect(**inputs)
+                        self.assertEqual(self.downloads, [])
+                        self.assertEqual(self.verified_dirs, [])
+
     def test_historical_pr_cannot_resolve_to_develop(self):
         self.prepare()
         self.pr["base"]["ref"] = "develop"
@@ -198,8 +209,8 @@ class ProofTests(ProofFixture, unittest.TestCase):
             fixture.commit,
         )
 
-    def test_current_proof_uses_supplied_push_identity(self):
-        fixture = self.prepare("27", "push")
+    def test_dispatch_proof_returns_full_lane_27_results(self):
+        fixture = self.prepare("27", "workflow_dispatch")
         result = self.collect(commit=fixture.commit)
         self.assertEqual(result["commit"], fixture.commit)
         self.assertEqual(result["images"], {})
@@ -233,7 +244,7 @@ class ProofTests(ProofFixture, unittest.TestCase):
     def test_rejects_changed_attempt_and_carried_job(self):
         for defect in ("attempt moved", "job carried over", "duplicate job"):
             with self.subTest(defect=defect):
-                fixture = self.prepare("27", "push")
+                fixture = self.prepare("27", "workflow_dispatch")
                 if defect == "attempt moved":
                     self.run_after["run_attempt"] += 1
                 elif defect == "job carried over":
@@ -246,7 +257,7 @@ class ProofTests(ProofFixture, unittest.TestCase):
     def test_expired_oversized_and_malformed_archives_never_produce_a_proof(self):
         for defect in ("expired", "oversized", "malformed"):
             with self.subTest(defect=defect):
-                fixture = self.prepare("27", "push")
+                fixture = self.prepare("27", "workflow_dispatch")
                 if defect == "expired":
                     fixture.artifacts["evidence"]["expired"] = True
                 elif defect == "oversized":
