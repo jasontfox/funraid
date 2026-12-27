@@ -26,3 +26,5 @@ For failed notes require the same accepted Apple build ID and tagged notes, meta
 
 
 Expanding the architecture page alone would reduce links but bury routine instructions among API design decisions. A short contributor entry adds one link to maintain. Test the README path through all four scenarios. Fail on conflicting branch origins, stale bootstrap or direct install advice, stale dry proof used for delivery, or ambiguous upload state treated as safe to retry.
+
+Before merge compare the mock owner's pending diff against the new guides read-only. Keep the new branch and TestFlight rules authoritative on main. Defer all mock-specific test guidance to that owner when integrating their branch. Record overlapping lines and verify no edits to their worktree. Inventory historical instructions and check index links without labeling current architecture or active designs obsolete.
