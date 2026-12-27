@@ -28,23 +28,8 @@ Use a read-only key for setup and add the specific update permissions needed for
 
 ## Branches
 
-| Branch | Role |
-| --- | --- |
-| `main` | Stable release history. Tag releases here. |
-| `develop` | Integrate changes for the next release. |
-| `feature/<name>` | Branch from `develop` and merge back into `develop`. |
-| `release/<version>` | Branch from `develop` and merge into `main`. |
-| `hotfix/<name>` | Branch from `main` and merge back into `main`. |
+Protected `main` is the integration branch and release history. Start short-lived `feature/<name>` and `hotfix/<name>` branches from refreshed `origin/main` and return through one PR and a merge commit. Require an up-to-date PR and `Funraid / protected simulator` from the protected publisher. Keep `develop` protected and inactive as rollback history. [Contributor guide](CONTRIBUTING.md)
 
-Open pull requests for merges into `develop` and `main`. Cut a release branch when the planned changes are ready and use it to stabilize that release while development continues.
+After integration, fetch and verify the merge and tested tree on remote `main`. Compare both local and remote source branch tips against the verified merge, and keep any branch with pending work, an active worktree, or another open PR. Delete a fully integrated remote branch with a lease against its verified tip, delete its local counterpart when safe, and verify both deletions. Keep release tags.
 
-Merge a release or hotfix into `main` with a merge commit. Put an annotated version tag such as `v0.1.0` on that commit and publish the GitHub source release from the tag. Merge `main` back into `develop` to carry forward release fixes. If a hotfix lands while a release branch is open, merge `main` into that branch too.
-
-After merging into a release branch, `develop`, or `main`, verify that the destination contains the completed work before deleting its feature or temporary branch locally and remotely. If the merge was partial or squashed, delete the branch only after verifying that all its changes are present. Preserve pending commits and worktree changes, and keep `main`, `develop`, `release/<version>` branches, and tags.
-
-## Future GitHub Actions
-
-- Build and test the shared Xcode scheme on macOS for pull requests targeting `develop`, `release/*`, and `main`.
-- Run release automation from version tags such as `v0.1.0`. Verify that the tagged commit is on `main` before packaging. Decide how to sign and distribute builds when adding the release workflow.
-
-[GitHub Actions workflow triggers](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows)
+A release uses the verified protected `main` tip and the separate owner-authorized [internal TestFlight procedure](docs/internal-testflight.md).
