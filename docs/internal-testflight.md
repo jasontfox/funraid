@@ -2,7 +2,7 @@
 
 The [Internal TestFlight workflow](../.github/workflows/internal-testflight.yml) verifies simulator coverage for pull requests to `main` and owner dispatches. A live dispatch on protected `main` requires a successful rehearsal with the same inputs. GitHub serializes trusted runs without canceling an active delivery.
 
-The iOS 27 simulator and upload jobs use GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and the iOS 27.2 SDK. The simulator job uses an iPhone 17e running iOS 27.2. A separate runner executes the iOS 26 simulator lane. [Xcode 27.3 upgrade plan](ios-27-sdk-upgrade-plan.md)
+The iOS 27 simulator and upload jobs use GitHub’s arm64 `xcode-27` runner with Xcode 27.2 (27B52) and the iOS 27.2 SDK. The simulator job uses an iPhone 17e running iOS 27.2. A separate runner executes the iOS 26 simulator lane.
 
 ## Delivery controls
 
@@ -52,9 +52,14 @@ Only an owner dispatch from protected `main` can sign or upload. A PR, merge, ta
    Compare the remote tag object SHA with the local tag and the peeled SHA with `commit`. The tag object's `type` line must read `commit`. Publish from that verified tag using the tagged notes.
 
    ```sh
-   git show "v$version:release-notes/$version.md" |
-     gh release create "v$version" --repo jasontfox/funraid --verify-tag --notes-file -
-   gh release view "v$version" --repo jasontfox/funraid
+   (
+     notes_file=$(mktemp) || exit 1
+     trap 'rm -f -- "$notes_file"' EXIT
+     git show "v${version}:release-notes/$version.md" > "$notes_file" &&
+       test -s "$notes_file" &&
+       gh release create "v$version" --repo jasontfox/funraid --verify-tag --notes-file "$notes_file" &&
+       gh release view "v$version" --repo jasontfox/funraid
+   )
    ```
 
 3. Compare the published release body with the tagged notes. Use that same text for en-US What to Test. The notes must be nonblank UTF-8, at most 4,000 characters and 16,000 bytes, with LF line breaks. The workflow removes one final LF for What to Test and hashes the original file bytes.
