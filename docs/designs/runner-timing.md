@@ -19,7 +19,15 @@ The comparison allocates residuals as 1042−900, 1001−901, and 1301−1199 to
 
 ## Executable comparison
 
-From a disposable tracked-tree copy, extract and run the fenced Python block. The output columns are variant, scenario, queue inputs, decision, seconds, Mac minutes, duplicate starts and manual retries. `pass` denotes a timing outcome conditioned on sufficient proof. `unsupported` marks a projected recovery for which protected approval is unestablished.
+From the root of a disposable local clone, run the existing evidence suite and extract the fenced Python block. The suite requires Git metadata for its fixtures. The output columns are variant, scenario, queue inputs, decision, seconds, Mac minutes, duplicate starts and manual retries. `pass` denotes a timing outcome conditioned on sufficient proof. `unsupported` marks a projected recovery for which protected approval is unestablished.
+
+```sh
+python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py'
+sed -n '/^```python$/,/^```$/p' docs/designs/runner-timing.md |
+  sed '1d;$d' | PYTHONPATH=.github/scripts python3 -B -
+```
+
+The suite passed 182 tests in the disposable clone. The timing block passed its assertions and printed all 36 variant and scenario rows plus both queue sensitivity sweeps.
 
 ```python
 from collections import Counter
