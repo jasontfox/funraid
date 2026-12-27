@@ -1,7 +1,7 @@
 """Acquire read-only GitHub records for the protected simulator verifier."""
 
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
@@ -175,10 +175,7 @@ def _proof(run, lane, commit, base, head, directory, *, current=None, reviewed_c
 
     artifacts = _records(directory, f"{endpoint}/artifacts?per_page=100", "artifacts")
     evidence_name = f"simulator-{lane}-{attempt}"
-    archives = [(evidence_name, "evidence.zip", MIB, 30)]
-    if lane == "26":
-        archives.append((f"ios-26-action-buttons-{attempt}", "images.zip", 8 * MIB, 7))
-    for name, filename, limit, retention in archives:
+    for name, filename, limit, retention in verifier._archive_specs(lane, attempt):
         artifact, _ = verifier.verify_artifact(artifacts, name, run, (start, end), now, retention)
         require(artifact["size_in_bytes"] <= limit, "artifact exceeds size limit")
         (directory / filename).write_bytes(_download(f"actions/artifacts/{artifact['id']}/zip", limit))
@@ -191,6 +188,10 @@ def _proof(run, lane, commit, base, head, directory, *, current=None, reviewed_c
     manifest = verifier.decode(verifier.read_archive(
         directory / "evidence.zip", {"evidence.json"}, MIB, artifact, digest)["evidence.json"])
     require(api(endpoint) == run, "run changed while verifying proof")
+    return _proof_fields(commit, tree, job_id, manifest)
+
+
+def _proof_fields(commit, tree, job_id, manifest):
     return {
         "commit": commit, "tree": tree, "job_id": job_id, "images": manifest["images"],
         "cases": {
@@ -209,3 +210,61 @@ def proof(run, lane, commit=None, base=None, head=None, *, current=None, reviewe
     except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, OSError,
             subprocess.SubprocessError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
         raise ValueError("Simulator proof unavailable") from None
+
+
+def recovery_proof(run, lane, commit, jobs, artifacts, log, archives, now, *,
+                   base, head, current_merge):
+    """Verify one original PR job using injected records from a validated run."""
+    try:
+        require(lane in verifier.WORKFLOW_IDS and base != head
+                and all(map(verifier.git_id, (commit, current_merge, base, head))),
+                "invalid recovery checkout identity")
+        match(run, {
+            "event": "pull_request", "head_sha": head, "run_attempt": 1,
+            "workflow_id": verifier.WORKFLOW_IDS[lane], "path": evidence.WORKFLOWS[lane],
+        }, "unexpected recovery run")
+        require(verifier.positive(run["id"]), "invalid recovery run identity")
+        require(type(jobs) is list and type(artifacts) is list
+                and type(log) is bytes and len(log) <= 64 * MIB
+                and type(archives) is dict and all(map(verifier.positive, archives)),
+                "invalid recovery evidence inputs")
+        with _without_tokens():
+            for checked in (commit, current_merge):
+                require(verifier.merge_parents(checked) == [checked, base, head],
+                        "unexpected recovery merge parents")
+            tree = evidence.identity(commit)["tree"]
+            require(verifier.git_id(tree) and evidence.identity(current_merge)["tree"] == tree
+                    and evidence.same_policy(base, commit), "unexpected recovery merge tree or policy")
+
+        job_id = _unique_named(jobs, verifier.JOB_NAMES[lane])["id"]
+        require(sum(job.get("id") == job_id for job in jobs) == 1, "duplicate recovery job ID")
+        start, end, _ = verifier.verify_job(jobs, run, lane, now)
+        proof_artifacts = {}
+        expiry = []
+        with TemporaryDirectory(prefix="ci-recovery-") as private:
+            directory = Path(private)
+            (directory / "job.log").write_bytes(log)
+            for name, filename, limit, retention in verifier._archive_specs(lane, run["run_attempt"]):
+                artifact, _ = verifier.verify_artifact(artifacts, name, run, (start, end), now, retention)
+                artifact_id = artifact["id"]
+                require(sum(record.get("id") == artifact_id for record in artifacts) == 1,
+                        "duplicate recovery artifact ID")
+                expires = min(verifier.timestamp(artifact["expires_at"]),
+                              verifier.timestamp(artifact["created_at"]) + timedelta(days=retention))
+                require(now < expires, "expired recovery artifact")
+                data = archives[artifact_id]
+                require(type(data) is bytes and len(data) == artifact["size_in_bytes"] <= limit,
+                        "invalid recovery archive bytes")
+                (directory / filename).write_bytes(data)
+                proof_artifacts[name] = {"id": artifact_id, "digest": artifact["digest"]}
+                expiry.append(expires)
+            with _without_tokens():
+                manifest = verifier._verify_job_archives(run, lane, commit, jobs, artifacts, directory, now)
+        return {
+            **_proof_fields(commit, tree, job_id, manifest),
+            "artifacts": proof_artifacts,
+            "expires_at": min(expiry).isoformat().replace("+00:00", "Z"),
+        }
+    except (ValueError, TypeError, KeyError, AttributeError, ArithmeticError, OSError,
+            subprocess.SubprocessError, zipfile.BadZipFile, EOFError, RuntimeError, zlib.error):
+        raise ValueError("Simulator recovery proof unavailable") from None
