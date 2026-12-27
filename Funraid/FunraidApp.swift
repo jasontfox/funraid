@@ -37,6 +37,7 @@ final class FunraidState {
     private var dockerActionTask: Task<Void, Never>?
     private let dockerChecker: @Sendable (ServerProfile) async throws -> Void
     private var dockerUpdateCheckTask: Task<Void, Never>?
+    private var dockerUpdateCheckSuccessTask: Task<Void, Never>?
     private(set) var dockerUpdateCheckStatus: DockerUpdateCheckStatus?
     private var uncheckedDockerUpdates: [DockerUpdateRecovery] = []
     private var dockerReplacementName: String?
@@ -706,9 +707,13 @@ final class FunraidState {
         dockerReadingIsUsable && dockerReading?.containers.isEmpty == false
     }
 
+    var showsDockerUpdateCheckSuccess: Bool {
+        dockerUpdateCheckSuccessTask != nil
+    }
+
     @discardableResult
     func beginDockerUpdateCheck() -> Task<Void, Never>? {
-        guard canCheckDockerUpdates, let profile else { return nil }
+        guard canCheckDockerUpdates, !showsDockerUpdateCheckSuccess, let profile else { return nil }
         let requestedGeneration = generation
         dockerUpdateCheckStatus = .checking
         let task = Task {
@@ -737,6 +742,13 @@ final class FunraidState {
         let fresh = await docker.refresh(for: profile, superseding: true)
         guard generation == requestedGeneration else { return }
         dockerUpdateCheckStatus = fresh != nil ? .finished : .reloadFailed
+        if fresh != nil {
+            dockerUpdateCheckSuccessTask = Task { [weak self] in
+                try? await Task.sleep(for: .seconds(3))
+                guard !Task.isCancelled else { return }
+                self?.dockerUpdateCheckSuccessTask = nil
+            }
+        }
     }
 
     var selectedDockerContainer: DockerContainer? {
@@ -1130,6 +1142,8 @@ final class FunraidState {
         dockerActionTask = nil
         dockerUpdateCheckTask?.cancel()
         dockerUpdateCheckTask = nil
+        dockerUpdateCheckSuccessTask?.cancel()
+        dockerUpdateCheckSuccessTask = nil
         dockerUpdateCheckStatus = nil
         dockerBatch = nil
         dockerActivity = nil

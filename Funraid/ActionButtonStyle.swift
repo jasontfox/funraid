@@ -4,6 +4,7 @@ struct ActionButtonStyle: ButtonStyle {
     let symbol: String
     var primary = false
     var busy = false
+    var succeeded = false
 
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -12,7 +13,9 @@ struct ActionButtonStyle: ButtonStyle {
         let shape = RoundedRectangle(cornerRadius: 14, style: .continuous)
         let destructive = configuration.role == .destructive
         let prominent = primary && !destructive
-        let foreground: Color = if busy {
+        let foreground: Color = if succeeded {
+            .mochaGreen
+        } else if busy {
             .mochaText
         } else if !isEnabled {
             Color.mochaText.opacity(0.65)
@@ -28,14 +31,18 @@ struct ActionButtonStyle: ButtonStyle {
         } else {
             prominent ? .mochaAccent : .mochaSurface
         }
-        let tint: Color = if !isEnabled || busy || prominent {
+        let tint: Color = if succeeded {
+            Color.mochaGreen.opacity(0.12)
+        } else if !isEnabled || busy || prominent {
             .clear
         } else if destructive {
             Color.mochaRed.opacity(0.12)
         } else {
             Color.mochaText.opacity(0.08)
         }
-        let border: Color = if !isEnabled || busy || prominent {
+        let border: Color = if succeeded {
+            Color.mochaGreen.opacity(0.70)
+        } else if !isEnabled || busy || prominent {
             .clear
         } else if destructive {
             Color.mochaRed.opacity(0.70)

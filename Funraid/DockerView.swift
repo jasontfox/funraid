@@ -134,7 +134,7 @@ struct DockerView: View {
     private var updateCheckSection: some View {
         let checking = state.dockerUpdateCheckStatus == .checking
         return Section {
-            if checking || state.dockerReading?.containers.isEmpty == false {
+            if checking || state.showsDockerUpdateCheckSuccess || state.dockerReading?.containers.isEmpty == false {
                 VStack(alignment: .leading, spacing: 12) {
                     if let preview = state.dockerBatchPreview {
                         Text(batchSummary(preview))
@@ -278,6 +278,7 @@ private struct DockerUpdateCheckButton: View {
 
     var body: some View {
         let checking = state.dockerUpdateCheckStatus == .checking
+        let succeeded = state.showsDockerUpdateCheckSuccess
         let progressLabel = "Checking for updates…"
         let scope = "Checks all containers on this server."
 
@@ -285,8 +286,10 @@ private struct DockerUpdateCheckButton: View {
             Button(checking ? progressLabel : "Check for Updates") {
                 state.beginDockerUpdateCheck()
             }
-            .buttonStyle(ActionButtonStyle(symbol: "magnifyingglass", busy: checking))
-            .disabled(checking || !state.canCheckDockerUpdates)
+            .buttonStyle(ActionButtonStyle(symbol: succeeded ? "checkmark" : "magnifyingglass",
+                                           busy: checking, succeeded: succeeded))
+            .disabled(succeeded || !state.canCheckDockerUpdates)
+            .accessibilityValue(succeeded ? "Update check complete" : "")
             .accessibilityHint(showsScope ? scope : "")
             .announceActionProgress(progressLabel, busy: checking)
             if showsScope {
@@ -306,8 +309,6 @@ private struct DockerUpdateCheckFeedback: View {
 
     var body: some View {
         switch state.dockerUpdateCheckStatus {
-        case .finished:
-            Text("Update check finished")
         case .reloadFailed:
             Text("Update check finished, but Docker status couldn’t be reloaded")
         case .rejectedKey:
@@ -326,7 +327,7 @@ private struct DockerUpdateCheckFeedback: View {
             Text("Unraid couldn’t complete the update check")
         case .failed(.unconfirmed):
             Text("The update check may still be running on Unraid. Wait before trying again.")
-        case .checking, nil:
+        case .checking, .finished, nil:
             EmptyView()
         }
     }
