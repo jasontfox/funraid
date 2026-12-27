@@ -456,6 +456,8 @@ def _candidate(snapshot, current_id, attempt, phase, proposed):
     try:
         if phase == "compare":
             match(current, SUCCESS, "ordinary_run_failure")
+            for name in JOB_NAMES.values():
+                match(jobs[name], SUCCESS, "ordinary_lane_failure")
             _fresh_selection(records, jobs, current, result["tree"],
                              "no_verified_source", "history_unavailable")
         selected = _retain(snapshot, current, jobs, result)
