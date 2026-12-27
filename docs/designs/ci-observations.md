@@ -13,3 +13,16 @@ Look for lower median simulator cost and time to verified internal availability 
 ## Completion
 
 Publish sanitized observations and a repeatable worksheet. An independent reader must reproduce totals and distinguish missing evidence from zero. Keep the final assessment open until enough eligible changes have occurred. Historical endpoints may still limit comparisons. Preserve the controls even if reporting is discontinued.
+
+## Sample boundaries
+
+Take the first six ordinary feature or fix PRs targeting main opened after the December 27, 2026 08:20:11 UTC internal confirmation. Order by opening time then PR number. Count each PR once including closed, failed and pending work. Skip migration, docs, hotfix and infrastructure-only PRs without resetting the sequence. Record them separately. Report all six outcomes and identified subsets. First-pass rates use only observed first attempts at final heads with pending outcomes listed separately. For cost per delivery combine constituent PRs and count a shared job once. Compare like-for-like dual-lane deliveries separately.
+
+At six, report descriptive results only. Any safety violation requires immediate investigation. Treat a higher median cost, slower availability or lower comparable first-pass rate as a regression to investigate. Recommend expansion only for strictly lower medians, at least baseline reliability and zero safety failures with complete comparable evidence. Ties or missing evidence keep existing controls and extend in fixed six-PR blocks, preserving prior results. If historic Apple timestamps remain unavailable, leave that comparison unknown regardless of new sample size.
+
+## Detailed Implementation Plan
+
+1. Create docs/designs/ci-cutover-results.md. The measurement worker extracts sanitized UTC rows from PR 129 and its source attempts, main rehearsals and live run 52079620270, the verified Apple readback, PRs 134 and 135 and their publisher runs. Preserve raw intervals, queue bounds, retry history, tree and job identities. Keep aborted or unacquired jobs distinct. Record unavailable endpoints explicitly. Keep private raw inputs outside Git.
+2. In parallel a baseline analyst checks the historical six and creates docs/designs/ci-comparison.md with the comparable subset, calculations and future worksheet. Define a fixed cutoff, consecutive entry order, exclusions, pending outcomes, rates and how to treat more than one PR per delivery. Include every observation field in the theme. Avoid new automation or workflow permissions.
+3. An independent tester cross-checks the sanitized rows and statistics against GitHub and prior records. Exercise overlap, inherited attempts, long queues, abandoned work and missing timestamps. Verify links, prose-only eligibility and the narrow limits of the recommendation. Resolve discrepancies before one protected documentation PR. Record this reporting PR separately after verification. Keep the sample open and preserve protections.
+
