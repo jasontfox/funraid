@@ -6,7 +6,7 @@
 
 ## Goals and non-goals
 
-The owner’s instruction to proceed with step 7 of the CI and release delivery theme after trial cleanup authorizes source publication followed by a dry rehearsal. Signing and upload remain separate owner decisions.
+The owner authorized step 7 of the CI and release delivery theme. Publish the source release and rehearse in dry mode. Signing and upload remain separate owner decisions.
 
 Publish the annotated v0.25.2 tag and GitHub source release from protected main commit `17aa9f9f1d41e1300655d497b06bce2b7fa457e5`. Keep this operational record on a separate branch to preserve the reviewed tree. Do not merge it during the rehearsal. Do not change the upload switch, environment, credentials, branches used for delivery or prior releases. No signing or Apple calls.
 
@@ -29,17 +29,37 @@ Test wrong owner, stale tip, lightweight and mismatched tags, empty notes and in
 
 ## Detailed Implementation Plan
 
+All scratch fixtures and audit outputs are external artifacts. Create them under `$(git rev-parse --path-format=absolute --git-common-dir)/funraid-ci-step7` in tests, source, release and verification subdirectories. Keep them out of the release tree.
+
 ### 1. Parallel read-only preflight
 
-- The tester runs `python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py' -v` at the exact main SHA in a disposable Git checkout. Verify each failure described above, including a nonexistent source and wrong owner, with supplemental local fixtures where needed. Check omitted-source selection with an empty history and require two fresh decisions. Keep fixtures and output in the common Git directory under funraid-ci-step7/tests.
-- The evidence worker independently runs delivery.proof_for on both lanes from the same main checkout revision in a separate disposable clone. Verify the expected source IDs, tree eaa441daa36389c476005efd102155f6c7692b4a, exact 50 targeted and 221 full iOS 26 cases, 221 full iOS 27 cases and both PNGs. Record artifact IDs, digests and expiry under funraid-ci-step7/source.
+- The tester runs `python3 -B -m unittest discover -s .github/scripts -p 'test_evidence*.py' -v` at the exact main SHA in a disposable Git checkout. Require test_exact_local_git_objects_and_remote_tag_agree to reject stale main, lightweight tags and wrong tag targets. Require test_explicit_source_must_match_both_lanes_and_tree to reject the second lane on a wrong tree. In a separate local fixture using test_evidence_delivery.dispatch(), change actor.login to "other" and require dispatch_run to reject with run_actor. Require notes_text(b"") to reject with notes_length. Mock acquisition.api returning a missing ID (empty object) for source_run "999999999" and require dry_select to reject without scheduling a fallback. Check omitted-source selection with an empty history and require two fresh decisions. Keep fixtures and output in the common Git directory under funraid-ci-step7/tests.
+- The evidence worker independently runs delivery.proof_for for iOS 26 and 27 from a separate disposable clone at the same main revision. Run the following from its root.
+
+```sh
+PYTHONPATH=.github/scripts python3 -B - <<'PYTHON'
+import delivery
+run = delivery.by_id(51985185019)
+assert run["run_attempt"] == 6
+for lane, job in (("26", 160771592429), ("27", 160771592450)):
+    proof = delivery.proof_for(run, lane, "eaa441daa36389c476005efd102155f6c7692b4a")
+    assert proof["job_id"] == job
+PYTHON
+```
+
+Verify the expected source IDs, tree eaa441daa36389c476005efd102155f6c7692b4a, exact 50 targeted and 221 full iOS 26 cases, 221 full iOS 27 cases and both PNGs. Record artifact IDs, digests and expiry under funraid-ci-step7/source.
 - The operator checks the public repository, owner, workflow 456963401, branch protection, required publisher app 15368, version tag rules, current main and develop tips, environment allowlist, run history and open PRs. Require unchanged refs, no outstanding dispatch, both marketing versions and tagged-file candidate SHA-256 7ff689142f9fd96e39e4734bda304363a57cd1850b5a4a95f3c7ca7751a9e583. Confirm no existing v0.25.2 ref or release. Stop on drift.
 
 ### 2. Ordered release operations
 
 Wait for all three reports. The operator alone may write the annotated v0.25.2 tag on the full protected main SHA and push only that tag without force. Verify the remote object type, tag name and direct commit, peeled SHA and tree. Recheck main before publishing with `gh release create v0.25.2 --verify-tag --title 'Funraid v0.25.2' --notes-file FILE`. Extract FILE from the verified tag. Require a public stable release at that tag and byte-identical notes.
 
-Recheck the protected tips and environment. Use `gh workflow run internal-testflight.yml --ref main` with the five inputs above. Capture exactly one new manual run with matching SHA, actor, triggering actor and workflow. Inspect job outcomes, logs and artifact metadata. Never retry an uncertain dispatch. No other ref writes or settings changes.
+Recheck the protected tips and environment. Snapshot workflow_dispatch IDs on main before running the following command once. Save stdout and exit status. Compare the new run URL or the single new run in the list to the expected identity.
+
+```sh
+gh workflow run internal-testflight.yml --ref main -f commit=17aa9f9f1d41e1300655d497b06bce2b7fa457e5 -f version=0.25.2 -f source_run=51985185019 -f dry_run=true -f dry_run_id=
+```
+Capture exactly one new manual run with matching SHA, actor, triggering actor and workflow. Inspect job outcomes, logs and artifact metadata. Never retry an uncertain dispatch. No other ref writes or settings changes.
 
 ### 3. Independent acceptance
 
