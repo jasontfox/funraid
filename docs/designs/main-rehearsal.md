@@ -66,3 +66,11 @@ Capture exactly one new manual run with matching SHA, actor, triggering actor an
 The evidence worker rechecks the completed run using delivery.rehearsal_jobs, rehearsal_record and prior_proof. Require exact field equality with record_fields plus the two expected job references and only the expected archive member. Confirm the earliest validity limit from retention and API expiries. Check for no environment deployment and unchanged refs and protections.
 
 Modify only docs/designs/main-rehearsal.md on feature/main-rehearsal to record the release, tag object, main commit, source IDs, dry run, skipped jobs, artifact digest, expiry and any discrepancies. Keep sanitized evidence under funraid-ci-step7. No production code changes or PR into the reserved release tree. Stop before the signing transfer.
+
+## Verified outcome
+
+[Funraid v0.25.2](https://github.com/jasontfox/funraid/releases/tag/v0.25.2) is public as release 499099010. Annotated tag object `3dbb75dac419a290679aa8b30ffe07b5f97ecb6b` points directly to protected main `17aa9f9f1d41e1300655d497b06bce2b7fa457e5`. Tree and notes match the preflight values above. The initial empty local annotation was corrected before the single remote tag push.
+
+All 178 offline tests and four additional fixtures passed. Both original proofs and PNGs matched. The [main rehearsal](https://github.com/jasontfox/funraid/actions/runs/52045042295/attempts/1) passed on attempt 1. Selector 160922544390 and gate 160922706536 accepted original proofs `51985185019.6.160771592429` and `51985185019.6.160771592450`. Jobs 160922707323 and 160922707882 skipped both simulators. Jobs 160922867636 and 160922867996 skipped upload and confirmation. All four had no runner or steps. No deployment, signing or Apple request occurred.
+
+[Rehearsal artifact 17950316021](https://github.com/jasontfox/funraid/actions/runs/52045042295/artifacts/17950316021) verified independently with SHA-256 `859a6bfb4e5abe18ef5afca19f6798c32e5c6b552f7a9f4618d49656325c0fbb`. The original iOS 26 screenshots expire first on January 2, 2027 at 2:47:12 PM EST. The receipt expires at 9:34:46 PM EST that day. Recheck all identities and evidence before any future use. The testflight environment still allows only develop. Step 8 requires separate authorization and a staffed window.
