@@ -29,7 +29,7 @@ ATTEMPTS = (
 MISSING = (161181842287, 161188608365)
 RETAINED = (161181842357, 161188608366)
 UNAVAILABLE = {RETAINED[0]: (17983735929,), RETAINED[1]: (17983423605, 17982989141)}
-ANNOTATION = "The job was not acquired by Runner of type hosted even after multiple attempts."
+ANNOTATION = "The job was not acquired by Runner of type hosted even after multiple attempts"
 
 
 def controls():
@@ -104,7 +104,8 @@ def job(run, attempt, lane, identifier, outcome):
     return dict(run=run, attempt=attempt, lane=lane, id=identifier, conclusion=conclusion,
                 runner_id=1000000001 if acquired else 0, steps=["test"] if acquired else [],
                 check={"app": "github-actions", "details_url": url,
-                       "annotations": [ANNOTATION] if outcome == "miss" else []}, url=url)
+                       "annotations": [{"annotation_level": "failure", "message": ANNOTATION}]
+                       if outcome == "miss" else []}, url=url)
 
 
 def example(missing):
@@ -176,9 +177,16 @@ def recover(source, current, phase, artifact_mutation=None):
     missing, = missed
     retained, = set(LANES) - {missing}
     absent = source["jobs"][missing]
-    expected_check = {"app": "github-actions", "details_url": absent["url"],
-                      "annotations": [ANNOTATION]}
-    if absent["runner_id"] != 0 or absent["steps"] or absent["check"] != expected_check:
+    check_run = absent["check"]
+    annotations = check_run.get("annotations")
+    complete = isinstance(annotations, list) and all(
+        isinstance(item, dict) and item.get("annotation_level") in {"failure", "notice"}
+        and isinstance(item.get("message"), str) and item["message"].strip()
+        for item in annotations
+    )
+    failures = [item["message"] for item in annotations if item["annotation_level"] == "failure"] if complete else []
+    if (absent["runner_id"] != 0 or absent["steps"] or check_run.get("app") != "github-actions"
+            or check_run.get("details_url") != absent["url"] or failures != [ANNOTATION]):
         return reject("nonassignment_identity")
     original = source["jobs"][retained]
     if original["conclusion"] != "success" or not original["runner_id"] or not original["steps"]:
@@ -324,6 +332,14 @@ for mutation in ("missing", "expired", "tampered", "toolchain", "ambiguous-archi
           "blocking", reason="source_archive")
     check("reopen", mutation + "-selection", recover(source, current, "selection", mutation),
           "fresh", reason="source_archive")
+annotated = deepcopy(source)
+annotations = annotated["jobs"][missing]["check"]["annotations"]
+annotations.append({"annotation_level": "notice", "message": "Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times."})
+assert recover(annotated, current, "selection") == recover(source, current, "selection")
+assert recover(annotated, current, "publication") == recover(source, current, "publication")
+annotations.append({"annotation_level": "failure", "message": "An additional failure occurred"})
+assert recover(annotated, current, "selection") == ("fresh", (), "nonassignment_identity")
+assert recover(annotated, current, "publication") == ("blocking", (), "nonassignment_identity")
 for field, value in (("runner_id", 0), ("steps", [])):
     mutated = deepcopy(current)
     mutated["jobs"][missing][field] = value
