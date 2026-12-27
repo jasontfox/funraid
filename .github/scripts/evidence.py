@@ -24,8 +24,8 @@ WORKFLOWS = {
 }
 JOB_KEYS = {"26": "test26", "27": "test"}
 EVENTS = {
-    "26": ("pull_request", "push", "workflow_dispatch"),
-    "27": ("pull_request", "push", "workflow_dispatch"),
+    "26": ("pull_request", "workflow_dispatch"),
+    "27": ("pull_request", "workflow_dispatch"),
 }
 ENVIRONMENT_FIELDS = (
     "runner_image", "runner_image_version", "xcode", "xcode_build", "sdk",

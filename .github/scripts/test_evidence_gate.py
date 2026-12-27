@@ -252,10 +252,6 @@ class GateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             gate.observe(self.run)
         self.docs.return_value = True
-        with patch.dict(self.run, head_branch="release/topic"), \
-                patch.dict(self.pr["head"], ref="release/topic"):
-            with self.assertRaises(ValueError):
-                gate.observe(self.run)
         for record, defect in ((self.records[1], {"runner_id": 5}),
                                (self.records[2], {"steps": [{}]}),
                                (self.records[2], {"conclusion": "success"})):
@@ -267,6 +263,20 @@ class GateTests(unittest.TestCase):
             with self.subTest(log=log), self.assertRaises(ValueError):
                 self.log.return_value = log
                 gate.observe(self.run)
+
+    def test_release_named_branch_uses_the_same_docs_checks(self):
+        self.run["head_branch"] = self.pr["head"]["ref"] = "release/topic"
+        self.docs.return_value = True
+        gate.select(self.env)
+        self.assertEqual(self.output.read_text(), "lane26=docs\nlane27=docs\n")
+        self.env.update(LANE26="docs", LANE27="docs")
+        for record in self.records[1:3]:
+            record.update(conclusion="skipped", runner_id=None, steps=[])
+        self.complete()
+        self.assertTrue(all("docs_only" in line for line in gate.observe(self.run)))
+        self.docs.return_value = False
+        with self.assertRaises(ValueError):
+            gate.observe(self.run)
 
     def test_policy_drift_requires_single_ack_and_all_fresh(self):
         self.policy.side_effect = lambda left, _: left != MAIN

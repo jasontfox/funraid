@@ -120,10 +120,16 @@ class ShadowTests(ShadowFixture, unittest.TestCase):
                          (1, "feature/topic", MERGE, MAIN, HEAD, True))
 
     def test_source_requires_original_pr_proof(self):
-        self.history.insert(0, dict(self.old, event="push", id=7))
-        source = shadow.source_match("26", TREE, shadow.timestamp(WHEN), self.run)
-        self.assertEqual(source, (self.old, {"job_id": 80, "tree": TREE}))
-        self.proof.assert_called_once_with(self.old, "26")
+        self.history[:0] = [
+            dict(self.old, event="push", head_branch="develop", id=7, run_attempt=attempt)
+            for attempt in (1, 2)
+        ]
+        for lane in ("26", "27"):
+            with self.subTest(lane=lane):
+                self.proof.reset_mock()
+                source = shadow.source_match(lane, TREE, shadow.timestamp(WHEN), self.run)
+                self.assertEqual(source, (self.old, {"job_id": 80, "tree": TREE}))
+                self.proof.assert_called_once_with(self.old, lane)
 
     def test_unusable_source_loses_only_optimization(self):
         self.proof.side_effect = ValueError("private detail")
