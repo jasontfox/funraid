@@ -2,9 +2,9 @@
 
 Funraid is a native iPhone app for monitoring and managing an Unraid server over trusted HTTPS. It requires **iOS 26 or later** and **Unraid 7.4.0 or later**.
 
-## Run on an iPhone
+<a name="run-on-an-iphone"></a>
 
-To build and install Funraid for personal use, follow these steps.
+## Build from source for your own iPhone
 
 1. Get the source from [GitHub Releases](https://github.com/jasontfox/funraid/releases) and open `Funraid.xcodeproj` in Xcode with an iOS 26 SDK.
 2. Select your signing team for the Funraid app target. Choose your connected iPhone as the destination and run the shared **Funraid** scheme to install the app.
