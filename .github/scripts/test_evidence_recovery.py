@@ -1,15 +1,18 @@
 """Independent offline recovery records for both observed lane orders."""
 
+from contextlib import redirect_stdout, redirect_stderr
 from copy import deepcopy
 from datetime import timedelta
 from functools import cache
 import hashlib
+from io import StringIO
 import json
 import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from urllib.parse import parse_qs, quote, urlsplit
 from unittest.mock import patch
 
 import ci_gate
@@ -17,6 +20,7 @@ import ci_shadow
 import evidence
 import pr_recovery
 import publisher
+import shadow_proof
 from shadow_proof import recovery_proof
 import test_evidence_verifier as archive_fixture
 import verify_evidence
@@ -809,6 +813,523 @@ class RecoveryTests(unittest.TestCase):
                         "27", SOURCE, 1, JOBS["27"][0],
                     ))
                     self.assert_decision(result, "ignore", "superseded")
+
+
+HOSTILE = "synthetic-token ::error:: hostile GitHub data https://other.invalid/secret"
+COMPARE_FIELDS = {
+    "verdict", "reason", "pr", "base", "head", "tree", "source_merge", "current_merge",
+    "retained", "origins", "links", "run_id", "attempt", "elapsed_ms", "gaps", "observations",
+}
+OBSERVATION_FIELDS = {
+    "run_id", "attempt", "job_id", "lane", "url", "created_at", "started_at",
+    "completed_at", "assigned", "outcome", "artifacts", "expires_at",
+}
+GAP_CODES = {
+    "invalid_invocation", "transport", "timeline", "pagination", "candidate", "history",
+    "reopen_link", "publisher_link", "check", "log", "archive", "proof", "status",
+}
+RUN_HISTORY = "actions/workflows/456963401/runs"
+TRUSTED_MAIN = ci_shadow.trusted_main
+
+
+class ObserverTransport:
+    """Serve realistic API responses below the GET helper and reject unknown commands."""
+
+    def __init__(self, snapshot, change=None):
+        self.snapshot = snapshot
+        self.change = change
+        self.requests = []
+        self.fetches = []
+        self.reads = 0
+
+    def trusted_main(self, env):
+        self.reads += 1
+        return TRUSTED_MAIN(env)
+
+    def fetch(self, ref):
+        self.fetches.append(ref)
+        if ref == "refs/pull/137/merge":
+            return self.snapshot["merge"]
+        if ref in self.snapshot["fixture_commits"]:
+            return ref
+        raise AssertionError(f"unexpected fetch ref {ref!r}")
+
+    def _response(self, path, query):
+        snapshot = self.snapshot
+        pr = snapshot["pr"]
+        if path == "branches/main":
+            return dict(name="main", protected=True, commit={"sha": snapshot["main"]})
+        if path == f"branches/{quote(pr['head']['ref'], safe='')}":
+            return dict(name=pr["head"]["ref"], commit={"sha": pr["head"]["sha"]})
+        if path == "pulls":
+            assert query["state"] == ["all"] and query["head"] == [f"jasontfox:{BRANCH}"]
+            return snapshot["pulls"]
+        if path == RUN_HISTORY:
+            assert query["event"] == ["pull_request"] and query["head_sha"] == [pr["head"]["sha"]]
+            return dict(workflow_runs=list(reversed(snapshot["runs"])), total_count=len(snapshot["runs"]))
+        if path == f"issues/{pr['number']}/timeline":
+            return snapshot["timeline"]
+        if path == f"commits/{pr['head']['sha']}/statuses":
+            return snapshot["statuses"]
+        if path == f"actions/runs/{PUBLISHER}":
+            return snapshot["publisher"]
+        for run in snapshot["runs"]:
+            run_id = run["id"]
+            root = f"actions/runs/{run_id}"
+            if path == root:
+                return run
+            record = snapshot["by_run"].get(run_id)
+            if record is None:
+                continue
+            attempt = f"{root}/attempts/{run['run_attempt']}"
+            if path == attempt:
+                return record["attempt"]
+            if path == f"{attempt}/jobs":
+                return dict(jobs=record["jobs"], total_count=len(record["jobs"]))
+            if path == f"{root}/artifacts":
+                return dict(artifacts=record["artifacts"], total_count=len(record["artifacts"]))
+            for job_id, log in record["logs"].items():
+                if path == f"actions/jobs/{job_id}/logs":
+                    return log
+            for check_id, check in record["checks"].items():
+                if path == f"check-runs/{check_id}":
+                    return check
+                if path == f"check-runs/{check_id}/annotations":
+                    return record["annotations"][check_id]
+            for archive_id, archive in record["archives"].items():
+                if path == f"actions/artifacts/{archive_id}/zip":
+                    return archive
+        raise AssertionError(f"unexpected endpoint {path!r}")
+
+    def read(self, command, limit, **kwargs):
+        self.assert_read_only(command, kwargs)
+        url = urlsplit(command[-1])
+        path = url.path.removeprefix("repos/jasontfox/funraid/")
+        query = parse_qs(url.query)
+        self.requests.append((path, query, limit))
+        if path == "pulls" or path.endswith(("/jobs", "/artifacts", "/timeline", "/statuses", "/annotations")):
+            assert query.get("per_page") == ["100"] and "page" in query, (path, query)
+        if path == RUN_HISTORY and query.get("per_page") != ["20"]:
+            assert query.get("per_page") == ["100"] and "page" in query, query
+        value = deepcopy(self._response(path, query))
+        if self.change:
+            value = self.change(path, query, value, self.reads)
+        data = value if isinstance(value, bytes) else json.dumps(value).encode()
+        if len(data) > limit:
+            raise ValueError("response exceeds size limit")
+        return data
+
+    @staticmethod
+    def assert_read_only(command, kwargs):
+        assert not kwargs and command[:3] == ["gh", "api", "--hostname"], command
+        assert command[3] == "github.com", command
+        assert command[4:-1] in ([], ["--allow-escape-sequences"],
+                                ["--method", "GET"], ["--allow-escape-sequences", "--method", "GET"]), command
+        assert command[-1].startswith("repos/jasontfox/funraid/"), command
+        assert "/dispatches" not in command[-1] and HOSTILE not in command[-1], command
+
+
+class ObserverTests(unittest.TestCase):
+    setUpClass = classmethod(RecoveryTests.setUpClass.__func__)
+    run_record = RecoveryTests.run_record
+    job = RecoveryTests.job
+    proof = RecoveryTests.proof
+    snapshot = RecoveryTests.snapshot
+    build_snapshot = RecoveryTests.build_snapshot
+    lane = RecoveryTests.lane
+    job_named = staticmethod(RecoveryTests.job_named)
+
+    def fixture(self, retained="27", *, first_run=False):
+        snapshot = self.snapshot(retained, "compare")
+        snapshot["fixture_commits"] = {self.original_merge, self.current_merge}
+        for record in snapshot["pulls"]:
+            record["id"] = 921
+        if first_run:
+            del snapshot["runs"][0], snapshot["by_run"][SOURCE]
+            snapshot["statuses"].clear()
+            snapshot["timeline"].clear()
+        for run_id, entry in snapshot["by_run"].items():
+            for job in entry["jobs"]:
+                job["created_at"] = entry["attempt"]["created_at"]
+                if job["name"] in verify_evidence.JOB_NAMES.values():
+                    check_id = job["id"]
+                    job["check_run_url"] = f"{CHECK_ROOT}/{check_id}"
+                    entry["checks"].setdefault(check_id, dict(
+                        id=check_id, app={"id": 15368, "slug": "github-actions"},
+                        status="completed", conclusion=job["conclusion"],
+                        details_url=job_link(run_id, check_id), html_url=job_link(run_id, check_id),
+                        url=job["check_run_url"], head_sha=self.head, output={"annotations_count": 0},
+                    ))
+                    entry["annotations"].setdefault(check_id, [])
+        return snapshot
+
+    def compare(self, snapshot, *, change=None, arguments=None, event=None, env_changes=None):
+        transport = ObserverTransport(snapshot, change)
+        stdout, stderr = StringIO(), StringIO()
+        with TemporaryDirectory() as directory:
+            event_file = Path(directory) / "event.json"
+            if event is None:
+                event = dict(action="completed", repository=REPO,
+                             workflow_run=next(r for r in snapshot["runs"] if r["id"] == CURRENT))
+            event_file.write_bytes(event if isinstance(event, bytes) else json.dumps(event).encode())
+            env = {
+                "GITHUB_EVENT_NAME": "workflow_run", "GITHUB_EVENT_PATH": str(event_file),
+                "GITHUB_REPOSITORY": "jasontfox/funraid", "GITHUB_REF": "refs/heads/main",
+                "GITHUB_REF_PROTECTED": "true", "GITHUB_SHA": self.base, "GITHUB_WORKFLOW_SHA": self.base,
+                "GITHUB_WORKFLOW_REF": "jasontfox/funraid/.github/workflows/ci-shadow.yml@refs/heads/main",
+                "GITHUB_RUN_ID": str(PUBLISHER),
+                **(env_changes or {}),
+            }
+            args = ["compare", "--run-id", str(CURRENT), "--attempt", "1"] if arguments is None else arguments
+            with patch.object(shadow_proof, "_read", transport.read), \
+                    patch.object(shadow_proof, "fetch", transport.fetch), \
+                    patch.object(ci_shadow, "fetch", transport.fetch), \
+                    patch.object(ci_shadow, "trusted_main", transport.trusted_main), \
+                    patch.object(pr_recovery, "_observer_now", return_value=snapshot["now"]), \
+                    redirect_stdout(stdout), redirect_stderr(stderr):
+                status = pr_recovery.main(args, env)
+        self.assertEqual(stderr.getvalue(), "")
+        lines = stdout.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, lines)
+        self.assertNotIn("synthetic-token", lines[0])
+        self.assertNotIn("other.invalid", lines[0])
+        result = json.loads(lines[0])
+        self.assertEqual(set(result), COMPARE_FIELDS)
+        self.assertIs(type(result["elapsed_ms"]), int)
+        self.assertGreaterEqual(result["elapsed_ms"], 0)
+        self.assertEqual(len(result["gaps"]), len(set(result["gaps"])))
+        self.assertLessEqual(set(result["gaps"]), GAP_CODES)
+        self.assertIn(result["verdict"], {"retain", "fresh", "ignore", "block"})
+        if result["verdict"] != "retain":
+            self.assertEqual((result["retained"], result["origins"], result["links"]), (None, {}, {}))
+        for row in result["observations"]:
+            self.assertEqual(set(row), OBSERVATION_FIELDS)
+            self.assertIn(row["lane"], ("26", "27"))
+            self.assertIs(type(row["assigned"]), bool)
+            for key in ("run_id", "attempt", "job_id"):
+                self.assertIs(type(row[key]), int)
+                self.assertGreater(row[key], 0)
+            self.assertEqual(row["url"], job_link(row["run_id"], row["job_id"]))
+            for key in ("created_at", "started_at", "completed_at", "expires_at"):
+                if row[key] is not None:
+                    self.assertRegex(row[key], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|\+00:00)$")
+            if row["outcome"] != "verified":
+                self.assertEqual((row["artifacts"], row["expires_at"]), ({}, None))
+            else:
+                self.assertTrue(row["assigned"])
+                self.assertTrue(row["artifacts"])
+                self.assertIsNotNone(row["expires_at"])
+        return status, result, transport
+
+    def test_unique_native_links_compare_both_orders_with_original_proofs(self):
+        for retained in ("26", "27"):
+            with self.subTest(retained=retained):
+                snapshot = self.fixture(retained)
+                status, result, transport = self.compare(snapshot)
+                self.assertEqual((status, result["verdict"], result["reason"]), (0, "retain", "eligible"), result)
+                self.assertEqual((result["run_id"], result["attempt"], result["pr"]), (CURRENT, 1, 137))
+                for key, value in {
+                    "base": self.base, "head": self.head, "tree": self.tree,
+                    "source_merge": self.original_merge, "current_merge": self.current_merge,
+                }.items():
+                    self.assertEqual(result[key], value)
+                self.assertEqual(result["retained"], retained)
+                self.assertEqual(result["origins"], {retained: f"{SOURCE}.1.{JOBS[retained][0]}"})
+                self.assertEqual(result["links"], {})
+                expected_rows = [(run, lane) for run in (SOURCE, CURRENT) for lane in ("26", "27")]
+                self.assertEqual([(r["run_id"], r["lane"]) for r in result["observations"]], expected_rows)
+                for row in result["observations"]:
+                    job = self.lane(snapshot, row["run_id"], row["lane"])
+                    for field in ("created_at", "started_at", "completed_at"):
+                        self.assertEqual(verify_evidence.timestamp(row[field]), verify_evidence.timestamp(job[field]))
+                    if row["run_id"] == SOURCE and row["lane"] != retained:
+                        self.assertEqual((row["outcome"], row["assigned"]), ("unassigned", False))
+                    else:
+                        record = snapshot["by_run"][row["run_id"]]
+                        expected = recovery_proof(
+                            record["attempt"], row["lane"],
+                            self.original_merge if row["run_id"] == SOURCE else self.current_merge,
+                            record["jobs"], record["artifacts"], record["logs"][row["job_id"]],
+                            record["archives"], snapshot["now"],
+                            base=self.base, head=self.head, current_merge=self.current_merge,
+                        )
+                        self.assertEqual((row["outcome"], row["artifacts"]), ("verified", expected["artifacts"]))
+                        self.assertEqual(verify_evidence.timestamp(row["expires_at"]),
+                                         verify_evidence.timestamp(expected["expires_at"]))
+                self.assertEqual(transport.reads, 2)
+                self.assertIn(self.original_merge, transport.fetches)
+                self.assertIn("refs/pull/137/merge", transport.fetches)
+
+    def test_forged_prior_check_and_malformed_history_preclude_retention(self):
+        for kind in ("forged check", "missing history identity"):
+            with self.subTest(kind=kind):
+                snapshot = self.fixture()
+                if kind == "forged check":
+                    fixture_check = snapshot["by_run"][SOURCE]["checks"][JOBS["27"][0]]
+                    fixture_check["details_url"] = job_link(CURRENT, JOBS["27"][0])
+
+                def change(path, query, value, reads):
+                    if kind == "missing history identity" and path == RUN_HISTORY:
+                        predecessor = next(run for run in value["workflow_runs"] if run["id"] == SOURCE)
+                        predecessor.pop("head_repository")
+                    return value
+
+                status, result, _ = self.compare(snapshot, change=change)
+                self.assertEqual(status, 0)
+                if kind == "forged check":
+                    self.assertEqual(result["verdict"], "fresh")
+                    self.assertIn("check", result["gaps"])
+                else:
+                    self.assertEqual(result["verdict"], "block")
+                    self.assertTrue(set(result["gaps"]) & {"candidate", "history"}, result)
+
+    def test_first_run_healthy_and_first_run_nonassignment(self):
+        snapshot = self.fixture(first_run=True)
+        status, result, _ = self.compare(snapshot)
+        self.assertEqual((status, result["verdict"]), (0, "fresh"), result)
+        self.assertEqual([row["outcome"] for row in result["observations"]], ["verified", "verified"])
+
+        snapshot = self.fixture()
+        del snapshot["runs"][1], snapshot["by_run"][CURRENT]
+        snapshot["statuses"].clear()
+        snapshot["timeline"].clear()
+        source = snapshot["runs"][0]
+        snapshot["merge"] = self.original_merge
+        for pr in [snapshot["pr"], *snapshot["pulls"]]:
+            pr["merge_commit_sha"] = self.original_merge
+        status, result, _ = self.compare(
+            snapshot, arguments=["compare", "--run-id", str(SOURCE), "--attempt", "1"],
+            event=dict(action="completed", repository=REPO, workflow_run=source),
+        )
+        self.assertEqual((status, result["verdict"]), (0, "fresh"), result)
+        self.assertEqual([row["outcome"] for row in result["observations"]], ["unassigned", "verified"])
+
+    def test_native_links_are_required_and_do_not_hide_fresh_proof(self):
+        for code, mutate in (
+            ("reopen_link", lambda s: s["timeline"][1].pop("run_id")),
+            ("reopen_link", lambda s: s["timeline"][1].update(run_id=SOURCE)),
+            ("reopen_link", lambda s: s["timeline"][1].update(actor={"id": 2132, "login": "jasontfox"})),
+            ("reopen_link", lambda s: s["timeline"].append(dict(s["timeline"][1], id=349))),
+            ("publisher_link", lambda s: s["publisher"].pop("workflow_run")),
+            ("publisher_link", lambda s: s["publisher"]["workflow_run"].update(id=CURRENT)),
+            ("status", lambda s: s["statuses"].clear()),
+        ):
+            with self.subTest(gap=code, mutation=mutate):
+                snapshot = self.fixture()
+                mutate(snapshot)
+                status, result, transport = self.compare(snapshot)
+                self.assertEqual((status, result["verdict"], result["reason"]), (0, "fresh", "unavailable"), result)
+                self.assertIn(code, result["gaps"])
+                self.assertEqual([row["outcome"] for row in result["observations"][-2:]], ["verified", "verified"])
+                self.assertIn(f"issues/137/timeline", [path for path, _, _ in transport.requests])
+                if code != "status":
+                    self.assertIn(f"actions/runs/{PUBLISHER}", [path for path, _, _ in transport.requests])
+
+    def test_failed_tests_and_superseded_candidates(self):
+        snapshot = self.fixture()
+        failed_job = self.lane(snapshot, CURRENT, "26")
+        failed_job["conclusion"] = "failure"
+        snapshot["by_run"][CURRENT]["checks"][failed_job["id"]]["conclusion"] = "failure"
+        status, result, _ = self.compare(snapshot)
+        self.assertEqual((status, result["verdict"]), (0, "fresh"), result)
+        self.assertEqual(result["observations"][-2]["outcome"], "failed")
+
+        for on_reread in (False, True):
+            with self.subTest(on_reread=on_reread):
+                snapshot = self.fixture()
+                newer = self.run_record(CURRENT + 1, 915, 916, None)
+
+                def change(path, query, value, reads):
+                    if path == RUN_HISTORY and (not on_reread or reads >= 2):
+                        value["workflow_runs"].insert(0, newer)
+                        value["total_count"] += 1
+                    return value
+
+                status, result, _ = self.compare(snapshot, change=change)
+                self.assertEqual((status, result["verdict"], result["reason"]), (0, "ignore", "superseded"), result)
+
+    def test_both_current_proofs_are_required_on_each_read(self):
+        for lane in ("26", "27"):
+            for read in (1, 2):
+                for kind in ("log", "archive", "absent"):
+                    with self.subTest(lane=lane, read=read, kind=kind):
+                        snapshot = self.fixture()
+                        record = snapshot["by_run"][CURRENT]
+                        job = self.lane(snapshot, CURRENT, lane)
+                        archive = next(a for a in record["artifacts"] if a["name"] == f"simulator-{lane}-1")
+                        target = {
+                            "log": f"actions/jobs/{job['id']}/logs",
+                            "archive": f"actions/artifacts/{archive['id']}/zip",
+                            "absent": f"actions/runs/{CURRENT}/artifacts",
+                        }[kind]
+
+                        def change(path, query, value, reads):
+                            if path != target or reads < read:
+                                return value
+                            if kind == "absent":
+                                value["artifacts"].remove(archive)
+                                value["total_count"] -= 1
+                                return value
+                            return b"" if kind == "log" else HOSTILE.encode()
+
+                        status, result, transport = self.compare(snapshot, change=change)
+                        self.assertEqual((status, result["verdict"], result["reason"]),
+                                         (0, "fresh", "unavailable"), result)
+                        self.assertGreaterEqual(transport.reads, read)
+                        self.assertEqual(result["observations"][-2 if lane == "26" else -1]["outcome"], "unavailable")
+
+    def test_denied_reads_are_visible_even_during_evaluator_reread(self):
+        snapshot = self.fixture()
+        endpoints = {
+            "branches/main": "transport",
+            f"branches/{quote(BRANCH, safe='')}": "transport",
+            "pulls": "transport",
+            RUN_HISTORY: "transport",
+            f"actions/runs/{CURRENT}": "transport",
+            f"actions/runs/{CURRENT}/attempts/1": "transport",
+            f"actions/runs/{CURRENT}/attempts/1/jobs": "transport",
+            f"actions/runs/{CURRENT}/artifacts": "transport",
+            f"actions/jobs/{JOBS['26'][0]}/logs": "transport",
+            "actions/artifacts/1456/zip": "transport",
+            f"check-runs/{JOBS['26'][0]}": "transport",
+            f"check-runs/{JOBS['26'][0]}/annotations": "transport",
+            f"commits/{self.head}/statuses": "transport",
+            "issues/137/timeline": "timeline",
+            f"actions/runs/{PUBLISHER}": "transport",
+        }
+        for destination, gap in endpoints.items():
+            for reread in (False, True):
+                with self.subTest(path=destination, reread=reread):
+                    def change(path, query, value, reads):
+                        if path == destination and (not reread or reads >= 2):
+                            raise PermissionError(HOSTILE)
+                        return value
+
+                    status, result, _ = self.compare(snapshot, change=change)
+                    self.assertNotEqual(status, 0, result)
+                    self.assertEqual((result["verdict"], result["reason"]), ("block", "invalid_current"))
+                    self.assertIn(gap, result["gaps"])
+
+    def test_pagination_rejects_inconsistent_duplicate_and_full_final_pages(self):
+        for endpoint, wrapper in (
+            ("pulls", None),
+            (RUN_HISTORY, "workflow_runs"),
+            (f"actions/runs/{CURRENT}/attempts/1/jobs", "jobs"),
+            (f"actions/runs/{CURRENT}/artifacts", "artifacts"),
+            (f"check-runs/{JOBS['26'][1]}/annotations", None),
+            ("issues/137/timeline", None),
+            (f"commits/{self.head}/statuses", None),
+        ):
+            for mutation in ("duplicates", "full terminal", "truncated"):
+                if mutation == "duplicates" and "annotations" in endpoint:
+                    continue
+                if mutation == "truncated" and wrapper is None and "annotations" not in endpoint:
+                    continue
+                with self.subTest(endpoint=endpoint, mutation=mutation):
+                    snapshot = self.fixture()
+
+                    def change(path, query, value, reads):
+                        if path != endpoint or query.get("per_page") != ["100"]:
+                            return value
+                        rows = value if wrapper is None else value[wrapper]
+                        if mutation == "truncated":
+                            return [] if wrapper is None else dict(value, total_count=len(rows) + 1)
+                        if mutation == "duplicates":
+                            rows.append(deepcopy(rows[0]))
+                            return rows if wrapper is None else {wrapper: rows, "total_count": len(rows)}
+                        page = int(query["page"][0])
+                        rows = [dict(rows[0], id=page * 100 + offset) for offset in range(100)]
+                        # Pull request pagination can deduplicate by its numeric PR number.
+                        if path == "pulls":
+                            for row in rows:
+                                row["number"] = row["id"]
+                        # Check annotations have no ID.
+                        if "annotations" in path:
+                            for row in rows:
+                                row.pop("id")
+                        return rows if wrapper is None else {wrapper: rows, "total_count": 1000}
+
+                    status, result, _ = self.compare(snapshot, change=change)
+                    self.assertNotEqual(status, 0, result)
+                    self.assertEqual((result["verdict"], result["reason"]), ("block", "invalid_current"))
+                    self.assertIn("pagination", result["gaps"])
+
+    def test_invocation_and_byte_limits(self):
+        too_large = 8 * verify_evidence.MIB + 1
+        for options in (
+            {"arguments": ["compare", "--run-id", str(CURRENT), "--attempt", "0"]},
+            {"arguments": ["compare", "--run-id", "+1", "--attempt", "1"]},
+            {"arguments": ["compare", "--run-id", "9" * 5000, "--attempt", "1"]},
+            {"arguments": ["compare", "--run-id", str(SOURCE), "--attempt", "1"]},
+            {"event": b" " * too_large},
+            {"env_changes": {"GITHUB_WORKFLOW_REF": HOSTILE}},
+            {"env_changes": {"GITHUB_WORKFLOW_SHA": HOSTILE}},
+        ):
+            with self.subTest(option=list(options)):
+                status, result, _ = self.compare(self.fixture(), **options)
+                self.assertNotEqual(status, 0)
+                self.assertEqual((result["verdict"], result["reason"]), ("block", "invalid_current"))
+                self.assertIn("invalid_invocation", result["gaps"])
+
+        for destination, expected_limit in (
+            ("issues/137/timeline", 8),
+            (f"actions/jobs/{CURRENT * 10 + 1}/logs", 8),
+            (f"actions/jobs/{JOBS['26'][0]}/logs", 64),
+            ("actions/artifacts/1346/zip", 1),
+            ("actions/artifacts/1456/zip", 8),
+        ):
+            with self.subTest(path=destination):
+                def change(path, query, value, reads):
+                    return b"x" * (expected_limit * verify_evidence.MIB + 1) if path == destination else value
+
+                status, result, transport = self.compare(self.fixture(), change=change)
+                self.assertNotEqual(status, 0, result)
+                self.assertEqual((result["verdict"], result["reason"]), ("block", "invalid_current"))
+                self.assertIn((destination, expected_limit * verify_evidence.MIB),
+                              [(path, limit) for path, _, limit in transport.requests])
+
+    def test_forged_urls_and_hostile_metadata_never_guide_reads_or_output(self):
+        snapshot = self.fixture()
+        for pr in [snapshot["pr"], *snapshot["pulls"]]:
+            pr["body"] = HOSTILE
+        snapshot["statuses"][0].update(target_url=f"https://other.invalid/actions/runs/{PUBLISHER}",
+                                       description=HOSTILE)
+        self.lane(snapshot, CURRENT, "26")["check_run_url"] = "https://other.invalid/check-runs/3"
+        status, result, transport = self.compare(snapshot)
+        self.assertEqual((status, result["verdict"]), (0, "fresh"), result)
+        self.assertNotIn(f"actions/runs/{PUBLISHER}", [path for path, _, _ in transport.requests])
+        self.assertNotIn("check-runs/3", [path for path, _, _ in transport.requests])
+
+
+class ObserverWorkflowTests(unittest.TestCase):
+    def test_read_only_observer_is_independent_of_unchanged_publisher(self):
+        path = evidence.ROOT / ".github" / "workflows" / "ci-shadow.yml"
+        publisher_bytes, separator, observe = path.read_bytes().partition(b"\n  observe:\n")
+        self.assertTrue(separator, "missing observer job")
+        # The reviewed ad67620 workflow, including the original publisher and permissions.
+        self.assertEqual(hashlib.sha256(publisher_bytes).hexdigest(),
+                         "a1a231885b6e5ee41f109fe7c9eeb31eaad65c1dc9cc6de449e4752d78a1d689")
+        before = publisher_bytes.decode()
+        guard = before.split("  publish:\n", 1)[1].split("    concurrency:\n", 1)[0]
+        checkout = before.split("    steps:\n", 1)[1].split("      - name:", 1)[0]
+        implementation = """    permissions:
+      actions: read
+      checks: read
+      contents: read
+      pull-requests: read
+      statuses: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+"""
+        command = """      - name: Observe simulator recovery evidence
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: python3 -B .github/scripts/pr_recovery.py compare --run-id "$RUN_ID" --attempt "$ATTEMPT"
+"""
+        self.assertEqual(observe.decode(), guard + implementation + checkout + command)
 
 
 if __name__ == "__main__":
