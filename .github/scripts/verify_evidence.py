@@ -299,6 +299,12 @@ def read_archive(path, names, limit, artifact, digest):
         return result
 
 
+def _archive_specs(lane, attempt):
+    yield f"simulator-{lane}-{attempt}", "evidence.zip", MIB, 30
+    if lane == "26":
+        yield f"ios-26-action-buttons-{attempt}", "images.zip", 8 * MIB, 7
+
+
 def verify(lane, commit, directory, base=None, head=None, now=None, *, current=None,
            reviewed_commit=None):
     require(lane in WORKFLOW_IDS and git_id(commit), "invalid lane or commit")
@@ -308,34 +314,40 @@ def verify(lane, commit, directory, base=None, head=None, now=None, *, current=N
     if reviewed_commit is not None:
         verify_reviewed_run(run, commit, base, head, current, reviewed_commit)
     verify_run(run, lane, commit, base, head, current=current)
-    start, end, steps = verify_job(
-        records(directory, "jobs"), run, lane, now,
-    )
+    _verify_job_archives(run, lane, commit, records(directory, "jobs"),
+                         records(directory, "artifacts"), directory, now,
+                         reviewed_commit=reviewed_commit)
+    return run["id"], run["run_attempt"]
+
+
+def _verify_job_archives(run, lane, commit, jobs, artifacts, directory, now, *,
+                         reviewed_commit=None):
+    start, end, steps = verify_job(jobs, run, lane, now)
     lines = log_lines(read_limited(directory / "job.log", 64 * MIB))
     verify_checkout(lines, steps[CHECKOUT], commit)
-    artifacts = records(directory, "artifacts")
     attempt = run["run_attempt"]
+    specs = iter(_archive_specs(lane, attempt))
 
-    name = f"simulator-{lane}-{attempt}"
-    artifact, digest = verify_artifact(artifacts, name, run, (start, end), now, 30)
+    name, filename, limit, days = next(specs)
+    artifact, digest = verify_artifact(artifacts, name, run, (start, end), now, days)
     verify_upload(lines, steps[UPLOAD_EVIDENCE], name, digest, artifact)
-    manifest = decode(read_archive(directory / "evidence.zip", {"evidence.json"},
-                                   MIB, artifact, digest)["evidence.json"])
+    manifest = decode(read_archive(directory / filename, {"evidence.json"},
+                                   limit, artifact, digest)["evidence.json"])
     match(manifest, {
         "workflow": run["path"], "event": run["event"], "run_id": run["id"], "attempt": attempt,
     }, "manifest does not match the run")
     evidence.validate(manifest, lane, commit, reviewed_commit=reviewed_commit)
     if lane == "26":
-        name = f"ios-26-action-buttons-{attempt}"
-        artifact, digest = verify_artifact(artifacts, name, run, (start, end), now, 7)
+        name, filename, limit, days = next(specs)
+        artifact, digest = verify_artifact(artifacts, name, run, (start, end), now, days)
         verify_upload(lines, steps[UPLOAD_IMAGES], name, digest, artifact)
-        images = read_archive(directory / "images.zip", set(evidence.IMAGE_NAMES), 8 * MIB,
+        images = read_archive(directory / filename, set(evidence.IMAGE_NAMES), limit,
                               artifact, digest)
         for image, data in images.items():
             require(data.startswith(b"\x89PNG\r\n\x1a\n")
                     and hashlib.sha256(data).hexdigest() == manifest["images"][image],
                     "invalid screenshot bytes")
-    return run["id"], attempt
+    return manifest
 
 
 def main():
