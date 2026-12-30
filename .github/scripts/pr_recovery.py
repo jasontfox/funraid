@@ -1,17 +1,26 @@
 """Evaluate simulator recovery using immutable Git objects and injected GitHub reads."""
 
 from copy import deepcopy
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
 import re
+import subprocess
+import sys
+from time import monotonic
+from urllib.parse import quote
 
 import ci_gate
 import ci_shadow as shadow
 import evidence
 import publisher
+import shadow_proof
 from shadow_proof import _without_tokens, recovery_proof
 from verify_evidence import (
     CHECKOUT, CHECKOUT_COMMAND, CLOCK_SKEW, JOB_NAMES, MIB, OWNER_ID, SUCCESS, git_id,
-    log_lines, match, merge_parents, positive, require, step_log, timestamp,
+    _archive_specs, decode, log_lines, match, merge_parents, positive, read_limited, require,
+    step_log, timestamp,
     verify_checkout,
 )
 
@@ -508,3 +517,426 @@ def evaluate(current_id, attempt, phase, reader, proposed=None):
     except Exception:
         pass
     return _result("fresh", "unavailable") if before else _result("block", "mismatch")
+
+
+class ObservationFailure(Exception):
+    """A fixed failure code that may be published in the observer log."""
+
+
+def _read_observation(path, limit=None, *, gap="transport"):
+    try:
+        if limit is None:
+            return shadow_proof.api(path)
+        data = shadow_proof._download(path, limit)
+        require(type(data) is bytes and len(data) <= limit, "download_size")
+        return data
+    except ERRORS:
+        raise ObservationFailure(gap) from None
+
+
+def _pages(path, key=None, *, gap="transport"):
+    entries, ids = [], set()
+    total = None
+    join = "&" if "?" in path else "?"
+    for number in range(1, 11):
+        response = _read_observation(f"{path}{join}per_page=100&page={number}", gap=gap)
+        try:
+            page = response
+            if key:
+                page = response[key]
+                count = response["total_count"]
+                require(type(count) is int and count >= 0, "page_count")
+                if total is None:
+                    total = count
+                require(total == count, "stable_count")
+            require(type(page) is list and len(page) <= 100, "page_length")
+            for entry in page:
+                require(type(entry) is dict, "page_entry")
+                if key or "id" in entry:
+                    identifier = entry["id"]
+                    require(positive(identifier) and identifier not in ids, "page_id")
+                    ids.add(identifier)
+            entries.extend(page)
+            require(total is None or len(entries) <= total, "excess_entries")
+            if len(page) < 100:
+                require(total is None or len(entries) == total, "incomplete_entries")
+                return entries
+        except ERRORS:
+            raise ObservationFailure("pagination") from None
+    raise ObservationFailure("pagination")
+
+
+def _observed_utc(value):
+    try:
+        return timestamp(value).isoformat().replace("+00:00", "Z")
+    except ERRORS:
+        return None
+
+
+def _publisher_id(status):
+    try:
+        match(status, {"context": publisher.CONTEXT, "state": "failure"},
+              "protected_failure")
+        match(status["creator"], {"id": 41898282, "login": "github-actions[bot]"},
+              "status_creator")
+        target = re.fullmatch(re.escape(shadow.LINK) + r"/([1-9][0-9]{0,18})",
+                              status["target_url"])
+        return int(target[1]) if target else None
+    except ERRORS:
+        return None
+
+
+def _observer_now():
+    return datetime.now(timezone.utc)
+
+
+class Observer:
+    def __init__(self, envelope, env, run_id, attempt):
+        self.envelope = envelope
+        self.env = env
+        self.run_id = run_id
+        self.attempt = attempt
+        self.gaps = set()
+        self.observations = []
+        self.current_proofs = []
+        self.failure = None
+        self.superseded = False
+
+    def _identities(self):
+        # Mirror completion's event binding, then establish recency using all pages.
+        main = shadow.trusted_main(self.env)
+        match(self.envelope, {"action": "completed"}, "event_action")
+        shadow.repository(self.envelope["repository"], owner=True)
+        event = self.envelope["workflow_run"]
+        match(event, {"id": self.run_id, "run_attempt": self.attempt, "status": "completed",
+                      "event": "pull_request"}, "observer_event")
+        shadow.run_identity(event, actor_ids=True)
+        current = _read_observation(f"actions/runs/{self.run_id}")
+        shadow.run_identity(current, actor_ids=True)
+        match(current, {key: event[key] for key in ("id", "head_sha", "head_branch", "event")},
+              "event_run")
+        if current["run_attempt"] > self.attempt:
+            raise shadow.Ignored
+        match(current, {key: event[key] for key in shadow.RUN_FIELDS if key != "updated_at"},
+              "event_run")
+        require(self.attempt == 1, "observer_attempt")
+        head, branch = current["head_sha"], current["head_branch"]
+        query = quote(f"{shadow.OWNER}:{branch}", safe="")
+        pulls = _pages(f"pulls?state=all&head={query}")
+        opened = [record for record in pulls if record.get("state") == "open"
+                  and record.get("head", {}).get("ref") == branch
+                  and record["head"].get("sha") == head]
+        number, _, base, _ = shadow.pull_identity(opened, "main", head, branch)
+        require(base == main and positive(number), "protected_base")
+        pr = opened[0]
+        _run(current, pr)
+        _run(event, pr)
+        require(current["pull_requests"] == event["pull_requests"], "event_pull")
+        runs = _pages(f"actions/workflows/{shadow.WORKFLOW_ID}/runs?"
+                      f"event=pull_request&head_sha={head}", "workflow_runs")
+        related = []
+        for run in runs:
+            match(run, {"event": "pull_request", "head_sha": head}, "run_query")
+            require(isinstance(run.get("head_branch"), str) and bool(run["head_branch"]),
+                    "run_history_branch")
+            if run["head_branch"] == branch:
+                # A missing repository record cannot prove the run is unrelated.
+                repository_id = run["head_repository"]["id"]
+                require(positive(repository_id), "run_history_repository")
+                if repository_id == pr["head"]["repo"]["id"]:
+                    related.append(run)
+        runs = related
+        require(any(run["id"] == self.run_id for run in runs), "missing_current")
+        for run in runs:
+            if run["id"] == self.run_id:
+                _run(run, pr)
+                match(run, {key: current[key] for key in shadow.RUN_FIELDS}, "current_history")
+                require(run["pull_requests"] == current["pull_requests"], "history_pull")
+        runs.sort(key=lambda run: timestamp(run["created_at"]))
+        starts = [timestamp(run["created_at"]) for run in runs]
+        require(len(set(starts)) == len(starts), "ambiguous_history")
+        if runs[-1]["id"] != self.run_id:
+            _run(runs[-1], pr)
+            require(timestamp(runs[-1]["updated_at"]) <= _observer_now(), "newer_run_time")
+            raise shadow.Ignored
+        merge = shadow.pull_merge(number, base, head)
+        snapshot = dict(pr=pr, main=main, merge=merge, pulls=pulls, runs=runs,
+                        timeline=[], statuses=[], publisher=None, by_run={}, complete=True)
+        return snapshot
+
+    def _attribution(self, snapshot):
+        pr, runs = snapshot["pr"], snapshot["runs"]
+        timeline = _pages(f"issues/{pr['number']}/timeline", gap="timeline")
+        statuses = _pages(f"commits/{pr['head']['sha']}/statuses")
+        snapshot.update(timeline=timeline, statuses=statuses)
+        protected_statuses = [item for item in statuses if item.get("context") == publisher.CONTEXT]
+        if len(runs) == 1:
+            if not protected_statuses:
+                self.gaps.add("status")
+            return
+        if len(runs) != 2:
+            self.gaps.add("history")
+        source = runs[-2]
+        current = runs[-1]
+        transitions = [event for event in timeline if event.get("event") in ("closed", "reopened")]
+        try:
+            closed, reopened = transitions
+            match(closed, {"event": "closed"}, "closed_event")
+            match(reopened, {"event": "reopened", "run_id": current["id"]}, "reopen_link")
+            for event in transitions:
+                match(event["actor"], OWNER, "event_owner")
+            require(timestamp(source["updated_at"]) < timestamp(closed["created_at"])
+                    < timestamp(reopened["created_at"]) <= timestamp(current["created_at"]),
+                    "reopen_order")
+        except ERRORS:
+            self.gaps.add("reopen_link")
+
+        failure_publishers = [identifier for item in protected_statuses
+                              if (identifier := _publisher_id(item)) is not None]
+        publisher_id = failure_publishers[0] if len(failure_publishers) == 1 else None
+        if len(protected_statuses) != 1:
+            self.gaps.add("status")
+        if publisher_id is None or publisher_id in (source["id"], current["id"]):
+            self.gaps.update(("status", "publisher_link"))
+            return
+        protected = _read_observation(f"actions/runs/{publisher_id}")
+        snapshot["publisher"] = protected
+        try:
+            match(protected, {"id": publisher_id}, "publisher_id")
+            # The evaluator also checks the protected workflow and all event ordering.
+            trigger = protected["workflow_run"]
+            _run(trigger, pr)
+            match(trigger, {key: source[key] for key in shadow.RUN_FIELDS}, "publisher_trigger")
+            require(trigger["pull_requests"] == source["pull_requests"], "publisher_association")
+        except ERRORS:
+            self.gaps.add("publisher_link")
+        if "reopen_link" not in self.gaps and "publisher_link" not in self.gaps:
+            try:
+                _reopen(snapshot, current, source, timestamp(source["updated_at"]))
+            except ERRORS:
+                self.gaps.add("history")
+
+    def _check(self, records, run, job):
+        url = job.get("check_run_url")
+        check_url = re.fullmatch(re.escape(CHECK_URL) + r"([1-9][0-9]{0,18})",
+                                 url if isinstance(url, str) else "")
+        if check_url is None:
+            self.gaps.add("check")
+            return False
+        check_id = int(check_url[1])
+        path = f"check-runs/{check_id}"
+        check = _read_observation(path)
+        annotations = _pages(f"{path}/annotations")
+        try:
+            match(check, {"id": check_id, "details_url": _job_url(run, job),
+                          "head_sha": run["head_sha"], "status": job["status"],
+                          "conclusion": job["conclusion"]}, "job_check")
+            match(check["app"], {"id": 15368}, "actions_check")
+            if "url" in check:
+                match(check, {"url": url}, "check_url")
+            if "slug" in check["app"]:
+                match(check["app"], {"slug": "github-actions"}, "actions_check")
+        except ERRORS:
+            self.gaps.add("check")
+            return False
+        try:
+            match(check["output"], {"annotations_count": len(annotations)}, "annotation_count")
+        except ERRORS:
+            raise ObservationFailure("pagination") from None
+        records["checks"][check_id] = check
+        records["annotations"][check_id] = annotations
+        return True
+
+    def _log(self, records, job, limit):
+        data = _read_observation(f"actions/jobs/{job['id']}/logs", limit)
+        if data:
+            records["logs"][job["id"]] = data
+        else:
+            self.gaps.add("log")
+
+    def _archives(self, records, run, lane):
+        for name, _, limit, _ in _archive_specs(lane, run["run_attempt"]):
+            matches = [artifact for artifact in records["artifacts"] if artifact.get("name") == name]
+            if len(matches) != 1 or matches[0].get("expired") is not False:
+                self.gaps.add("archive")
+                continue
+            artifact_id = matches[0]["id"]
+            data = _read_observation(f"actions/artifacts/{artifact_id}/zip", limit)
+            if data:
+                records["archives"][artifact_id] = data
+            else:
+                self.gaps.add("archive")
+
+    def _collect(self, snapshot, run, fetched):
+        _run(run, snapshot["pr"])
+        run_id, attempt = run["id"], run["run_attempt"]
+        path = f"actions/runs/{run_id}/attempts/{attempt}"
+        records = dict(attempt=_read_observation(path), jobs=_pages(f"{path}/jobs", "jobs"),
+                       artifacts=_pages(f"actions/runs/{run_id}/artifacts", "artifacts"),
+                       logs={}, archives={}, checks={}, annotations={})
+        snapshot["by_run"][run_id] = records
+        _attempt(snapshot, run, snapshot["pr"])
+        jobs = _jobs(records, run)
+        for name in (ci_gate.SELECT, ci_gate.GATE):
+            job = jobs.get(name)
+            if job and job["status"] == "completed" and job["conclusion"] not in ("skipped", None):
+                self._log(records, job, 8 * MIB)
+        commit = None
+        try:
+            selector = jobs[ci_gate.SELECT]
+            match(selector, SUCCESS, "selector_success")
+            commit = _checkout(records, selector)
+        except ERRORS:
+            self.gaps.add("log")
+        if commit is not None and commit not in fetched:
+            try:
+                require(shadow_proof.fetch(commit) == commit, "fetched_selector")
+            except ERRORS:
+                raise ObservationFailure("transport") from None
+            fetched.add(commit)
+        if run_id == self.run_id:
+            snapshot["checkout"] = commit
+        checks = {}
+        for lane in ci_gate.LANES:
+            job = jobs.get(JOB_NAMES[lane])
+            if job is None:
+                self.gaps.add("proof")
+                continue
+            checks[lane] = self._check(records, run, job)
+            if job["status"] == "completed" and job["conclusion"] == "success":
+                self._log(records, job, 64 * MIB)
+                self._archives(records, run, lane)
+        return run, records, jobs, commit, checks
+
+    def _inspect(self, snapshot, collected):
+        pr, merge = snapshot["pr"], snapshot["merge"]
+        base, head = snapshot["main"], pr["head"]["sha"]
+        with _without_tokens():
+            tree = _merge_tree(merge, base, head)
+        identity = dict(base=base, head=head, current_merge=merge, tree=tree)
+        observations, proofs = [], set()
+        for run, records, jobs, commit, checks in collected:
+            for lane in ci_gate.LANES:
+                if lane not in checks:
+                    continue
+                job = jobs[JOB_NAMES[lane]]
+                assigned = positive(job.get("runner_id"))
+                proof = {}
+                outcome = "unavailable"
+                if checks[lane]:
+                    try:
+                        if job["conclusion"] == "success":
+                            require(commit is not None and (run["id"] != self.run_id
+                                    or commit == merge), "current_selector_commit")
+                            proof = _proof(run, lane, job, records, snapshot, commit, identity)
+                            outcome = "verified"
+                            if run["id"] == self.run_id:
+                                proofs.add(lane)
+                        elif job["conclusion"] == "skipped":
+                            _skipped(job)
+                            outcome = "skipped"
+                        elif assigned and job["status"] == "completed":
+                            outcome = "failed"
+                        else:
+                            _nonassignment(records, run, job)
+                            outcome = "unassigned"
+                    except ERRORS:
+                        self.gaps.add("proof")
+                observations.append(dict(
+                    run_id=run["id"], attempt=run["run_attempt"], job_id=job["id"], lane=lane,
+                    url=_job_url(run, job), created_at=_observed_utc(job.get("created_at")),
+                    started_at=_observed_utc(job.get("started_at")),
+                    completed_at=_observed_utc(job.get("completed_at")), assigned=assigned,
+                    outcome=outcome, artifacts=proof.get("artifacts", {}),
+                    expires_at=proof.get("expires_at"),
+                ))
+        self.observations = observations
+        self.current_proofs.append(proofs == set(ci_gate.LANES))
+
+    def read(self):
+        try:
+            # Drop prior observations before the final read, including if it fails.
+            self.observations = []
+            snapshot = self._identities()
+            snapshot["now"] = _observer_now()
+            self._attribution(snapshot)
+            fetched = {snapshot["merge"]}
+            collected = []
+            for run in snapshot["runs"][-2:]:
+                try:
+                    collected.append(self._collect(snapshot, run, fetched))
+                except ERRORS:
+                    if run["id"] == self.run_id:
+                        raise
+                    self.gaps.add("history")
+                    snapshot["by_run"].pop(run["id"], None)
+            snapshot["now"] = _observer_now()
+            self._inspect(snapshot, collected)
+            return snapshot
+        except shadow.Ignored:
+            self.superseded = True
+            raise
+        except ObservationFailure as exc:
+            self.failure = exc.args[0]
+            raise
+        except ERRORS as exc:
+            if isinstance(exc, (OSError, subprocess.SubprocessError, json.JSONDecodeError, UnicodeError)) or str(exc) in (
+                "acquisition command failed", "response exceeds size limit",
+            ):
+                self.failure = "transport"
+            else:
+                self.gaps.add("candidate")
+            raise
+
+
+def main(argv=None, env=None):
+    start = monotonic()
+    args = list(sys.argv[1:] if argv is None else argv)
+    env = os.environ if env is None else env
+    run_id = attempt = None
+    result, observations, gaps, status = _result(), [], set(), 0
+    try:
+        require(len(args) == 5 and args[0] == "compare", "compare_usage")
+        options = dict(zip(args[1::2], args[2::2]))
+        require(options.keys() == {"--run-id", "--attempt"}, "compare_options")
+        require(all(publisher.RUN_ID.fullmatch(value) for value in options.values()), "compare_ids")
+        run_id, attempt = int(options["--run-id"]), int(options["--attempt"])
+        workflow_ref = f"{shadow.REPOSITORY}/.github/workflows/ci-shadow.yml@refs/heads/main"
+        require(git_id(env["GITHUB_SHA"]), "observer_sha")
+        match(env, {"GITHUB_EVENT_NAME": "workflow_run", "GITHUB_WORKFLOW_SHA": env["GITHUB_SHA"],
+                    "GITHUB_WORKFLOW_REF": workflow_ref}, "observer_workflow")
+        require(publisher.RUN_ID.fullmatch(env["GITHUB_RUN_ID"]), "observer_run")
+        envelope = decode(read_limited(Path(env["GITHUB_EVENT_PATH"]), 8 * MIB))
+        match(envelope["workflow_run"], {"id": run_id, "run_attempt": attempt}, "command_event")
+    except ERRORS:
+        gaps.add("invalid_invocation")
+        status = 1
+    else:
+        observer = Observer(envelope, env, run_id, attempt)
+        if attempt == 1:
+            result = evaluate(run_id, attempt, "compare", observer.read)
+        else:
+            observer.gaps.add("candidate")
+        gaps, observations = observer.gaps, observer.observations
+        if observer.failure:
+            result = _result()
+            gaps.add(observer.failure)
+            status = 1
+        elif observer.superseded:
+            result = _result("ignore", "superseded")
+        elif "candidate" in gaps or result["verdict"] == "block":
+            result = _result()
+            gaps.add("candidate")
+        elif result["verdict"] == "retain" and (gaps or observer.current_proofs != [True, True]):
+            result.update(verdict="fresh", reason="unavailable", retained=None,
+                          source_merge=None, origins={}, links={})
+            if observer.current_proofs != [True, True]:
+                gaps.add("proof")
+    result.update(run_id=run_id, attempt=attempt, elapsed_ms=int((monotonic() - start) * 1000),
+                  gaps=sorted(gaps), observations=observations)
+    print(json.dumps(result, separators=(",", ":")))
+    return status
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
